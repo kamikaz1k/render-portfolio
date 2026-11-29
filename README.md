@@ -5,6 +5,7 @@ Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that 
 | Render | What it is | Status |
 |---|---|---|
 | [Hanafubuki](renders/hanafubuki/) | Sakura petals in a wind that eases from still air to a petal blizzard | Done |
+| [Hanafubuki 2D](renders/hanafubuki-2d/) | The same wind as a 2D anime scene: cel-shaded petals, painted sky, swaying branch | Done |
 | Autumn leaves | Same wind field, heavier leaves | Planned |
 | Snowfall | Same wind field, snow | Planned |
 | Fish | A flocking school in moving water | Planned |
@@ -22,6 +23,7 @@ shared/
   wind.js               RP.Wind: the shared wind field and its intensity scale
   gpgpu.js              RP.GPGPU: particle state in float textures, one MRT pass per frame
   stage.js              RP.Stage: renderer, camera, sky, ground, palettes, pointer gestures
+  stage2d.js            RP.Stage2D: the Canvas 2D counterpart (world mapping, eased palettes, same gestures)
   panel.js, panel.css   RP.Panel: the wind control card
 tools/
   measure.js            frame rate and particle count on this machine's GPU
@@ -39,7 +41,7 @@ Everything is plain scripts that attach to `window.RP`, so pages work from `file
 - **Gust fronts**: waves that travel downwind with a sharp leading edge and a long tail. They speed particles up, lift them at the front and veer them sideways. Strong gusts drag a rolling eddy behind them.
 - **Vortices**: Lamb–Oseen cores, short-lived, some lying on their side, some upright like dust devils.
 
-One intensity value from 0 to 1 sets all of it (base speed, turbulence, gust and vortex rates), and it eases toward its target over a few seconds, so moving between presets always flows. `RP.Wind` runs the gust and vortex lifecycles on the CPU and packs them into uniforms. The GPU evaluates the field per particle (`RP.glsl.wind`). `RP.Wind.windAt` is a CPU copy used only for the m/s readout. **Change both together.**
+One intensity value from 0 to 1 sets all of it (base speed, turbulence, gust and vortex rates), and it eases toward its target over a few seconds, so moving between presets always flows. `RP.Wind` runs the gust and vortex lifecycles on the CPU and packs them into uniforms. The GPU evaluates the field per particle (`RP.glsl.wind`). `RP.Wind.windAt` is a CPU copy used for the m/s readout and by the 2D renders (which add the vortices and pointer strokes themselves). **Change both together.**
 
 References behind the approach: Bridson, *Curl-Noise for Procedural Fluid Flow* (2007), and Sucker Punch's vorticle wind in *Ghost of Tsushima*.
 
@@ -63,4 +65,7 @@ Both open a visible browser window so the real GPU is used. `CHROME` can point a
 
 ## Measured
 
-Hanafubuki on an M1 Max at 1440×900, 2× pixel ratio: 120 fps at every preset, including 56,824 petals at Blizzard with the Petals slider at 500%.
+On an M1 Max at 1440×900, 2× pixel ratio:
+
+- Hanafubuki: 120 fps at every preset, including 56,824 petals at Blizzard with the Petals slider at 500%.
+- Hanafubuki 2D: 120 fps, including 6,207 petals at Blizzard with the Petals slider at 300%. Physics runs on the CPU; the wind is sampled on a coarse grid per parallax layer.

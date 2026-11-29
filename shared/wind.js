@@ -27,8 +27,9 @@
       this.drift = false; this.driftT = rand(0, 100);
       this.gusts = []; this.vortices = []; this.blobs = [];
       this.P = {};
+      // GPU uniforms only when Three.js is on the page; 2D renders use windAt directly
       const v4 = n => Array.from({ length: n }, () => new THREE.Vector4());
-      this.uniforms = {
+      this.uniforms = !window.THREE ? null : {
         uBase: { value: 0 }, uTurb: { value: 0 }, uFreq: { value: 0.1 }, uH: { value: this.H },
         uDir: { value: new THREE.Vector2(1, 0) }, uAdv: { value: new THREE.Vector3() },
         uGustN: { value: 0 }, uGust: { value: v4(MAX_G) },
@@ -158,6 +159,7 @@
 
     pack() {
       const u = this.uniforms, P = this.P;
+      if (!u) return;
       u.uBase.value = P.base; u.uTurb.value = P.turb; u.uFreq.value = P.freq;
       u.uDir.value.set(this.dirX, this.dirZ);
       u.uAdv.value.set(this.advX % NOISE_PERIOD, this.advZ % NOISE_PERIOD, this.evoT % NOISE_PERIOD);
