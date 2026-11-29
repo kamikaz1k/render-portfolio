@@ -6,6 +6,8 @@ Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that 
 |---|---|---|
 | [Hanafubuki](renders/hanafubuki/) | Sakura petals in a wind that eases from still air to a petal blizzard | Done |
 | [Hanafubuki 2D](renders/hanafubuki-2d/) | The Kami Keys Seasons look (flat petals over a soft wash) on the same wind | Done |
+| [Hanafubuki Layers](renders/hanafubuki-layers/) | Cut-paper planes, each with its own 2D wind, so petals and swirls stay in their layer | Done |
+| [Hanafubuki Anime](renders/hanafubuki-anime/) | The same wind as a painted anime scene: cel-shaded petals, cumulus, swaying branch | Done |
 | Autumn leaves | Same wind field, heavier leaves | Planned |
 | Snowfall | Same wind field, snow | Planned |
 | Fish | A flocking school in moving water | Planned |
@@ -69,3 +71,6 @@ On an M1 Max at 1440×900, 2× pixel ratio:
 
 - Hanafubuki: 120 fps at every preset, including 56,824 petals at Blizzard with the Petals slider at 500%.
 - Hanafubuki 2D: 120 fps up to 5,283 petals (Blizzard, Petals slider at 350%); 106 fps at 7,535 (500%). Physics runs on the CPU; the wind is sampled on a coarse grid per parallax layer.
+- Hanafubuki Layers and Anime: 120 fps at every preset.
+
+The 2D renders differ in how they use the wind. Hanafubuki 2D and Anime take a flat slice of the 3D field per layer, which has sources and sinks in the plane, so petals bunch and spread as if moving in depth. Hanafubuki Layers takes the curl of a 2D stream function per layer instead (divergence-free in the plane), and gives each eddy to one layer.
