@@ -16,6 +16,7 @@
 <script src="../../shared/noise.js"></script>
 <script src="../../shared/wind.js"></script>
 <script src="../../shared/stage2d.js"></script>
+<script src="../../shared/petal2d.js"></script>
 <script src="../../shared/panel.js"></script>
 <script>
 /* The wind per layer is the shared RP.Wind's state applied in 2D and kept
@@ -28,6 +29,7 @@ const { noise3 } = RP;
 const { rand, clamp, smooth } = RP.util;
 const { rgb, mix } = RP.Stage2D;
 const TAU = Math.PI * 2;
+const CURLS = RP.curlPetal.CURLS;
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
@@ -192,11 +194,12 @@ function petalPath(c) {
   c.closePath();
 }
 const TINTS = [0, 0.5, 1];   // white-ish, pink, deep
-let sprites = [];            // sprites[layer][tint][face] = { cv, w, h }
+let sprites = [];            // sprites[layer][tint][face][curl] = { cv, w, h }
 function buildSprites() {
   const P = stage.pal, dpr = stage.dpr;
   const haze = mix(P.skyLow, P.skyMid, 0.35);
-  sprites = LAYERS.map(L => TINTS.map(t => [0, 1].map(face => {
+  // sprites[layer][tint][face][curl]: each side drawn flat through fully curled
+  sprites = LAYERS.map(L => TINTS.map(t => [0, 1].map(face => CURLS.map(k => {
     const len = PETAL_LEN * L.s * stage.unit * dpr;
     const pad = Math.ceil(L.blur * dpr * 2.2 + 2);
     const w = Math.ceil(len * 0.66) + pad * 2, h = Math.ceil(len) + pad * 2;
@@ -207,31 +210,38 @@ function buildSprites() {
     const hz = L.haze;
     const pale = mix(P.pale, haze, hz), pink = mix(mix(P.pale, P.pink, 0.35 + 0.65 * t), haze, hz);
     const deep = mix(mix(P.pink, P.deep, t), haze, hz), back = mix(P.back, haze, hz);
-    petalPath(c);
-    if (face === 0) {
-      // front: pale tip to pink base, hard-edged shadow down one side, a lit rim
+    const ink = rgb(mix(P.ink, haze, hz), 0.55);
+    // front: pale tip to pink base, hard-edged shadow down one side, a lit rim
+    const paintFront = (c, path) => {
+      path();
       const gr = c.createLinearGradient(0, -0.5, 0, 0.5);
       gr.addColorStop(0, rgb(pale)); gr.addColorStop(0.45, rgb(pink)); gr.addColorStop(1, rgb(deep));
       c.fillStyle = gr; c.fill();
-      c.save(); petalPath(c); c.clip();
+      c.save(); path(); c.clip();
       c.beginPath();
       c.moveTo(0.05, 0.55); c.bezierCurveTo(0.18, 0.2, 0.2, -0.2, 0.08, -0.6); c.lineTo(0.6, -0.6); c.lineTo(0.6, 0.6); c.closePath();
       c.fillStyle = rgb(deep, 0.42); c.fill();
       c.beginPath(); c.ellipse(-0.14, -0.12, 0.07, 0.24, 0.12, 0, TAU);
       c.fillStyle = rgb(pale, 0.7); c.fill();
       c.restore();
-      if (L.line) { petalPath(c); c.lineWidth = 1.1 * dpr / len; c.strokeStyle = rgb(mix(P.ink, haze, hz), 0.55); c.stroke(); }
-    } else {
-      // back: paler and flatter, a soft crease
+      if (L.line) { path(); c.lineWidth = 1.1 * dpr / len; c.strokeStyle = ink; c.stroke(); }
+    };
+    // back: paler and flatter, a soft crease
+    const paintBack = (c, path) => {
+      path();
       const gr = c.createLinearGradient(0, -0.5, 0, 0.5);
       gr.addColorStop(0, rgb(pale)); gr.addColorStop(1, rgb(mix(back, pink, 0.4)));
       c.fillStyle = gr; c.fill();
       c.beginPath(); c.moveTo(0, 0.45); c.quadraticCurveTo(0.03, 0, 0, -0.36);
       c.lineWidth = 1.2 * dpr / len; c.strokeStyle = rgb(pink, 0.6); c.stroke();
-      if (L.line) { petalPath(c); c.lineWidth = 1.0 * dpr / len; c.strokeStyle = rgb(mix(P.ink, haze, hz), 0.4); c.stroke(); }
-    }
+      if (L.line) { path(); c.lineWidth = 1.0 * dpr / len; c.strokeStyle = ink; c.stroke(); }
+    };
+    const hollow = mix(deep, [60, 10, 40], 0.5).map(v => v | 0).join(',');
+    // the side facing us is the body; the folded tip shows the other side
+    if (face === 0) RP.curlPetal(c, petalPath, k, -0.5, 0.5, paintFront, paintBack, { hollow });
+    else RP.curlPetal(c, petalPath, k, -0.5, 0.5, paintBack, paintFront, { hollow });
     return { cv, w, h };
-  })));
+  }))));
 }
 
 /* ------------------------------------------------------------------ */
@@ -429,6 +439,7 @@ const px = new Float32Array(MAXN), py = new Float32Array(MAXN), vx = new Float32
 const rot = new Float32Array(MAXN), spin = new Float32Array(MAXN), flip = new Float32Array(MAXN), flipR = new Float32Array(MAXN);
 const ph = new Float32Array(MAXN), phF = new Float32Array(MAXN), swA = new Float32Array(MAXN), glide = new Float32Array(MAXN);
 const fall = new Float32Array(MAXN), resp = new Float32Array(MAXN), size = new Float32Array(MAXN), air = new Float32Array(MAXN);
+const curl = new Float32Array(MAXN), curlRest = new Float32Array(MAXN);
 const lay = new Uint8Array(MAXN), tint = new Uint8Array(MAXN), alive = new Uint8Array(MAXN);
 let live = 0, target = 0, density = 1, first = true;
 
@@ -468,6 +479,7 @@ function spawn(i, anywhere) {
   ph[i] = rand(0, TAU); phF[i] = rand(1.6, 2.8); swA[i] = rand(0.5, 1.0); glide[i] = rand(0.35, 0.8);
   fall[i] = rand(0.5, 0.85); resp[i] = rand(2.6, 6.0); size[i] = rand(0.8, 1.2); air[i] = 0;
   const r = Math.random(); tint[i] = r < 0.3 ? 0 : r < 0.82 ? 1 : 2;
+  curlRest[i] = rand(0, 0.5); curl[i] = curlRest[i];
   alive[i] = 1; live++;
 }
 function blossomWorld(b, s) {
@@ -495,6 +507,9 @@ function updatePetals(dt) {
     const rel = Math.hypot(rx, ry);
     air[i] += (rel - air[i]) * Math.min(1, dt * 4);
     const a = air[i], calm = 1 / (1 + a * 0.7);
+    // curl: each petal has its own natural cup and curls further as the air presses on it
+    const ct = curlRest[i] + 0.7 * clamp((a - 0.5) / 3.5, 0, 1);
+    curl[i] += (ct - curl[i]) * Math.min(1, dt * 3);
     // falling-leaf pendulum: rocking glide, slowest at the ends of each swing
     ph[i] += phF[i] * dt * (1 + Math.min(a, 4) * 0.2);
     const sn = Math.sin(ph[i]), cs = Math.cos(ph[i]);
@@ -633,7 +648,7 @@ function drawPetalLayer(c, li) {
   for (let i = 0; i < MAXN; i++) {
     if (!alive[i] || lay[i] !== li) continue;
     const sx = cx + px[i] * u, sy = cy - (py[i] - Hc) * u;
-    const fc = Math.cos(flip[i]), face = fc >= 0 ? 0 : 1, sp = S[tint[i]][face];
+    const fc = Math.cos(flip[i]), face = fc >= 0 ? 0 : 1, sp = S[tint[i]][face][Math.min(3, (curl[i] * 3 + 0.5) | 0)];
     const fx = Math.max(0.08, Math.abs(fc)) * size[i], fy = size[i];
     const cr = Math.cos(rot[i]), sr = Math.sin(rot[i]);
     c.setTransform(cr * fx, sr * fx, -sr * fy, cr * fy, sx, sy);
@@ -754,7 +769,7 @@ window.__clump = () => {
   };
   return { vmr: m ? v / m : 0, c01: corr(0, 1), c12: corr(1, 2) };
 };
-window.__render = { get count() { return live; }, wind, stage, panel };
+window.__render = { get count() { return live; }, get sprites() { return sprites; }, wind, stage, panel };
 stage.start(dt => { update(dt); panel.tick(dt); }, draw);
 })();
 </script>

@@ -16,6 +16,7 @@
 <script src="../../shared/noise.js"></script>
 <script src="../../shared/wind.js"></script>
 <script src="../../shared/stage2d.js"></script>
+<script src="../../shared/petal2d.js"></script>
 <script src="../../shared/panel.js"></script>
 <script>
 /* Hanafubuki 2D: the Kami Keys "Seasons" look (flat petals with a white blush at
@@ -31,6 +32,7 @@ const { rand, clamp } = RP.util;
 const { noise3 } = RP;
 const { rgb, mix } = RP.Stage2D;
 const TAU = Math.PI * 2;
+const CURLS = RP.curlPetal.CURLS;
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
@@ -188,28 +190,39 @@ function oval(c) {
   c.closePath();
 }
 const SHAPE_FNS = [notched, oval, oval];
-let sprites = [];   // sprites[layer][shape][color] = { cv, w, h }
+let sprites = [];   // sprites[layer][shape][color][curl] = { cv, w, h }
 function buildSprites() {
   const P = stage.pal, dpr = stage.dpr;
   const cols = [P.c0, P.c1, P.c2, P.c3];
-  sprites = LAYERS.map(L => SHAPE_FNS.map(shape => cols.map(col => {
+  const bg = mix(P.ground, P.wash, P.washStrength * 0.8);
+  // sprites[layer][shape][color][curl]: each petal drawn flat through fully curled
+  sprites = LAYERS.map(L => SHAPE_FNS.map(shape => cols.map(col0 => CURLS.map(k => {
+    const col = mix(col0, bg, L.tint || 0), backCol = mix(col, [255, 255, 255], 0.62);
+    const hollow = mix(col0, [70, 10, 40], 0.55).map(v => v | 0).join(',');
     const half = PETAL_LEN * L.s * stage.unit * dpr / 2;
     const w = Math.ceil(half * 2 + 4), h = w;
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const c = cv.getContext('2d');
     c.translate(w / 2, h / 2); c.scale(half, half);
+    const lw = Math.max(0.6, 0.8 * dpr * L.s) / half, edge = `rgba(0,0,0,${P.edge})`;
     // a petal's colour: full at the tip, washed toward white at the base, a faint darker edge
-    c.save(); shape(c); c.clip();
-    c.fillStyle = rgb(col); c.fillRect(-1.2, -1.2, 2.4, 2.4);
-    const g = c.createRadialGradient(0, 0.9, 0, 0, 0.9, 1.3);
-    g.addColorStop(0, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-    c.fillStyle = g; c.fillRect(-1.2, -1.2, 2.4, 2.4);
-    c.restore();
-    shape(c);
-    c.lineWidth = Math.max(0.6, 0.8 * dpr * L.s) / half;
-    c.strokeStyle = `rgba(0,0,0,${P.edge})`; c.stroke();
+    const front = (c, path) => {
+      c.save(); path(); c.clip();
+      c.fillStyle = rgb(col); c.fillRect(-1.2, -1.2, 2.4, 2.4);
+      const g = c.createRadialGradient(0, 0.9, 0, 0, 0.9, 1.3);
+      g.addColorStop(0, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = g; c.fillRect(-1.2, -1.2, 2.4, 2.4);
+      c.restore();
+      path(); c.lineWidth = lw; c.strokeStyle = edge; c.stroke();
+    };
+    // its back, seen where the tip folds over: paler and flat
+    const back = (c, path) => {
+      c.save(); path(); c.clip(); c.fillStyle = rgb(backCol); c.fillRect(-1.2, -1.2, 2.4, 2.4); c.restore();
+      path(); c.lineWidth = lw; c.strokeStyle = edge; c.stroke();
+    };
+    RP.curlPetal(c, shape, k, -0.9, 0.9, front, back, { hollow });
     return { cv, w, h };
-  })));
+  }))));
 }
 
 /* ------------------------------------------------------------------ */
@@ -219,6 +232,7 @@ const px = new Float32Array(MAXN), py = new Float32Array(MAXN), vx = new Float32
 const rot = new Float32Array(MAXN), spin = new Float32Array(MAXN), flip = new Float32Array(MAXN), flipR = new Float32Array(MAXN);
 const ph = new Float32Array(MAXN), phF = new Float32Array(MAXN), glide = new Float32Array(MAXN);
 const fall = new Float32Array(MAXN), resp = new Float32Array(MAXN), size = new Float32Array(MAXN), air = new Float32Array(MAXN);
+const curl = new Float32Array(MAXN), curlRest = new Float32Array(MAXN);
 const alpha = new Float32Array(MAXN);
 const lay = new Uint8Array(MAXN), col = new Uint8Array(MAXN), shp = new Uint8Array(MAXN), alive = new Uint8Array(MAXN);
 let live = 0, target = 0, density = 1, first = true;
@@ -263,6 +277,7 @@ function spawn(i, anywhere) {
   size[i] = 1 + 0.6 * (Math.random() * 4 / 3 - 2 / 3);
   alpha[i] = 0.95 * (1 - L.fade) * (0.75 + 0.25 * Math.random());
   air[i] = 0;
+  curlRest[i] = rand(0, 0.5); curl[i] = curlRest[i];
   alive[i] = 1; live++;
 }
 
@@ -279,6 +294,9 @@ function updateParticles(dt) {
     const rel = Math.hypot(w[0] - vx[i], w[1] - vy[i]);
     air[i] += (rel - air[i]) * Math.min(1, dt * 4);
     const a = air[i], calm = 1 / (1 + a * 0.7);
+    // curl: each petal has its own natural cup and curls further as the air presses on it
+    const ct = curlRest[i] + 0.7 * clamp((a - 0.5) / 3.5, 0, 1);
+    curl[i] += (ct - curl[i]) * Math.min(1, dt * 3);
     // falling-leaf pendulum: a rocking glide, slowest at the ends of each swing
     ph[i] += phF[i] * dt * (1 + Math.min(a, 4) * 0.2);
     const sn = Math.sin(ph[i]), cs = Math.cos(ph[i]);
@@ -360,7 +378,7 @@ function drawLayer(c, li) {
   const cx = stage.w / 2 * dpr, cy = stage.h / 2 * dpr, u = stage.unit * L.s * dpr, Hc = stage.Hc;
   for (let i = 0; i < MAXN; i++) {
     if (!alive[i] || lay[i] !== li) continue;
-    const sp = S[shp[i]][col[i]];
+    const sp = S[shp[i]][col[i]][Math.min(3, (curl[i] * 3 + 0.5) | 0)];
     const sx = cx + px[i] * u, sy = cy - (py[i] - Hc) * u;
     // turning over as it falls: narrow edge-on (mirrored past it), never quite gone
     const turn = Math.cos(flip[i]);
@@ -443,7 +461,7 @@ window.__clump = () => {
   };
   return { vmr: m ? v / m : 0, c01: corr(0, 1), c12: corr(1, 2) };
 };
-window.__render = { get count() { return live; }, wind, stage, panel };
+window.__render = { get count() { return live; }, get sprites() { return sprites; }, wind, stage, panel };
 stage.start(dt => { update(dt); panel.tick(dt); }, draw);
 })();
 </script>

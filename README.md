@@ -26,6 +26,7 @@ shared/
   gpgpu.js              RP.GPGPU: particle state in float textures, one MRT pass per frame
   stage.js              RP.Stage: renderer, camera, sky, ground, palettes, pointer gestures
   stage2d.js            RP.Stage2D: the Canvas 2D counterpart (world mapping, eased palettes, same gestures)
+  petal2d.js            RP.curlPetal: draws a 2D petal flat through curled (cupped edges, hollow, folded tip)
   panel.js, panel.css   RP.Panel: the wind control card
 tools/
   measure.js            frame rate and particle count on this machine's GPU
@@ -55,6 +56,10 @@ References behind the approach: Bridson, *Curl-Noise for Procedural Fluid Flow* 
 3. Expose `window.__render = { count, wind, stage, panel }` so the tools can drive it.
 4. Run `node tools/measure.js renders/<name>` and `node tools/poster.js renders/<name>`.
 5. Add a card to `index.html` and a row to the table above.
+
+## Curl in 2D
+
+The 3D petals are cupped meshes that curl further under wind pressure. The 2D renders draw each petal four times, flat to fully curled (`RP.curlPetal`): the edges cup up so it reads narrower, a hollow forms down the middle with a lit rim, and the tip folds back to show a band of the paler back with a crease. Each petal has its own natural cup and curls more as the air presses on it; it switches between the four drawings as that changes.
 
 ## Tools
 
