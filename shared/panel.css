@@ -73,6 +73,7 @@ body { margin: 0; background: var(--rp-bg); color: var(--rp-ink); font-family: v
 .rp-presets small { font-family: var(--rp-data); font-size: 10px; color: var(--rp-muted); }
 .rp-panel .rp-icon { padding: 4px 9px; font-size: 12px; color: var(--rp-muted); }
 .rp-advanced { display: flex; flex-direction: column; gap: 12px; }
+.rp-panel [hidden] { display: none !important; }
 .rp-field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
 .rp-field label { font-size: 12px; color: var(--rp-muted); letter-spacing: 0.04em; text-transform: uppercase; }
 .rp-field output { font-family: var(--rp-data); font-size: 12px; font-variant-numeric: tabular-nums; }
