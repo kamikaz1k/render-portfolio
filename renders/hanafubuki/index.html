@@ -442,7 +442,9 @@ const panel = new RP.Panel({
   onDensity: v => { density = v; },
   onLines: on => { linesOn = on; },
 });
-stage.applyScene(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day', true);
+// opens at dusk with the wind wandering on its own
+stage.applyScene('dusk', true);
+panel.setDrift(true);
 
 function bindTextures() {
   const [pos, , rot, aux] = sim.textures;
