@@ -11,29 +11,36 @@
 <link rel="stylesheet" href="../../shared/panel.css">
 </head>
 <body>
-<div class="rp-stage" id="stage" aria-label="Cherry blossom petals on three flat layers, each swirling in its own plane. Drag to blow wind, tap to make a whirl."></div>
+<div class="rp-stage" id="stage" aria-label="White paper petals blowing across three layered sheets of indigo-dyed paper, each layer with its own wind. Drag to blow wind, tap to make a whirl."></div>
 
 <script src="../../shared/noise.js"></script>
 <script src="../../shared/wind.js"></script>
 <script src="../../shared/stage2d.js"></script>
 <script src="../../shared/petal2d.js"></script>
+<script src="../../shared/sakura.js"></script>
 <script src="../../shared/panel.js"></script>
 <script>
-/* Hanafubuki Layers: a cut-paper take on the Kami Keys "Seasons" look. Three flat
-   planes, like a multiplane camera: each has its own 2D wind, so petals and the
-   swirls that carry them stay in their plane. Depth comes from parallax, size,
-   a paler tint further back and a soft paper shadow under the nearer planes.
+/* Hanafubuki Layers: cut washi (see AESTHETIC.md). Three flat planes, like a
+   multiplane camera, each backed by a sheet of indigo-dyed paper with a torn top
+   edge. The front sheet is the deepest dye; each sheet further back is paler and
+   greyer, toward a pale sky paper (aerial perspective, in indigo). The petals are
+   cut white washi, and each plane's petals cast a soft cool shadow on the paper
+   and the petals behind them.
 
-   The wind per plane is the shared RP.Wind's state (intensity, direction, gusts,
-   eddies, pointer strokes) applied in 2D:
+   Each plane has its own 2D wind, so petals and the swirls that carry them stay
+   in their plane. The wind per plane is the shared RP.Wind's state (intensity,
+   direction, gusts, eddies, pointer strokes) applied in 2D:
      v = base(y) + curl of a 2D stream function (divergence-free in the plane,
          so nothing bunches or spreads as if moving toward or away from you)
-       + gust fronts + the eddies that belong to this plane. */
+       + gust fronts + the eddies that belong to this plane.
+   Petals come with the breath: spawning is gated by wind.shed, and during a set
+   new petals enter as a streamer from wind.source (see spawn). */
 (() => {
 'use strict';
 const { rand, clamp, smooth } = RP.util;
 const { noise3 } = RP;
 const { rgb, mix } = RP.Stage2D;
+const SK = RP.Sakura;
 const TAU = Math.PI * 2;
 const CURLS = RP.curlPetal.CURLS;
 
@@ -45,15 +52,19 @@ const MAXN = NARROW ? 2500 : 8000;        // particle slots
 const BASE = NARROW ? 380 : 800;          // particles at intensity ≈ 0.5, density 100%
 const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/* Far, middle, near (drawn in that order). Far ones are smaller, slower and fainter. */
+/* Far, middle, near (drawn in that order). Far ones are smaller, slower and lost
+   a little in the sky colour. edge: where this plane's paper sheet starts, as a
+   fraction of the screen height from the top (the sheets stack like a diorama). */
 const LAYERS = [
-  { s: 0.55, z: -7,  seed: 11.3, share: 0.36, tint: 0.5,  shadow: 0 },
-  { s: 0.76, z: -3,  seed: 47.9, share: 0.34, tint: 0.22, shadow: 0.7 },
-  { s: 1.00, z: 0.5, seed: 83.1, share: 0.30, tint: 0,    shadow: 1 },
+  { s: 0.55, z: -7,  seed: 11.3, share: 0.36, tint: 0.38, shadow: 0.45, edge: 0.31 },
+  { s: 0.76, z: -3,  seed: 47.9, share: 0.34, tint: 0.14, shadow: 0.75, edge: 0.54 },
+  { s: 1.00, z: 0.5, seed: 83.1, share: 0.30, tint: 0,    shadow: 1,    edge: 0.79 },
 ];
-const PETAL_LEN = 0.36;
+const PETAL_LEN = 0.36;   // world units at s = 1 (about 30 px on a laptop screen)
 const PSI_ALIGN = 0.75;   // 0: waves fixed in each plane's world, 1: fixed on screen
-const PSI_DEPTH = 0.035;  // how fast the waves change with depth (per world unit of z)   // world units at s = 1 (about 30 px on a laptop screen)
+const PSI_DEPTH = 0.035;  // how fast the waves change with depth (per world unit of z)
+const SHAPES = 3;         // RP.Sakura.petalPath variants: even, one lobe fuller, slim
+const SH_RES = 0.5;       // shadows are soft, so they are composed at half resolution
 
 const PRESETS = [
   { name: 'Still',    I: 0.02 },
@@ -64,23 +75,32 @@ const PRESETS = [
   { name: 'Blizzard', I: 0.96 },
 ];
 
-/* Kami Keys spring palettes: deep pink, pink, white, leaf green. */
+/* Paper colours, from RP.Sakura.INK. sky is the far backdrop; sheet0..2 back to front.
+   One cool dominant and one warm accent (glow: light at the top of the sky paper).
+   Shadows are a deep dye of the paper, never black. */
+const INK = SK.INK;
 const SCENES = {
-  light: {
-    label: 'Light',
-    ground: '#f7f2f4', wash: '#f4a9c4', washStrength: 0.42,
-    c0: '#e4558f', c1: '#f28cb1', c2: '#ffffff', c3: '#6bb673',
-    edge: 0.12, trail: '#d9668f', shade: '#8a3a5a', shadowA: 0.22,
+  aizome: {
+    label: '藍染 Aizome',
+    sky: '#a9bfcf', glow: INK.kinari, glowA: 0.4,
+    sheet0: '#7b97b0', sheet1: '#25527c', sheet2: INK.kon,   // 勿忘草 greyed, 藍, 紺
+    deep: INK.tetsukon,                    // the front sheet darkens toward the bottom
+    shade: '#0c1636', shadowA: 0.5, halo: 0.55,
+    rim: '#e4edf4', rimA: 0.3, fibre: 0.07,
+    hollow: '#33466f', edge: '#22305a', edgeA: 0.06,
+    trail: '#dbe7f1',
   },
-  dark: {
-    label: 'Dark',
-    ground: '#141015', wash: '#7a3a55', washStrength: 0.55,
-    c0: '#f7a8c6', c1: '#ee7fa8', c2: '#ffe9f1', c3: '#7cc383',
-    edge: 0.18, trail: '#f2a5c3', shade: '#1a0812', shadowA: 0.4,
+  shinonome: {
+    label: '東雲 Shinonome',
+    sky: '#ebdad2', glow: INK.shinonome, glowA: 0.2,
+    sheet0: '#d8c4bf', sheet1: '#b09ca4', sheet2: INK.hatoba,   // 東雲 greyed, 鳩羽鼠
+    deep: '#6e6275',
+    shade: '#4a3d5e', shadowA: 0.36, halo: 0.35,
+    rim: '#fff6ef', rimA: 0.4, fibre: 0.06,
+    hollow: '#6d5f78', edge: '#5d4f66', edgeA: 0.16,
+    trail: '#8e7f8c',
   },
 };
-const COLOR_WEIGHTS = [0.36, 0.4, 0.24];   // deep pink, pink, white: petals only, no leaves
-const SHAPES = 3;                                // notched, oval, oval (as Kami Keys)
 
 /* ------------------------------------------------------------------ */
 /* Setup                                                               */
@@ -173,59 +193,178 @@ function windAt2(li, x, y) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sprites, drawn once per layer, shape and colour (as Kami Keys draws) */
+/* Paper: the fibre texture and the three torn sheets                  */
 /* ------------------------------------------------------------------ */
-// shapes in a unit box, base at y = +0.9, tip at y = -0.9 (half = 1)
-function notched(c) {
-  c.beginPath();
-  c.moveTo(0, 0.9);
-  c.bezierCurveTo(0.95, 0.35, 0.8, -0.75, 0.3, -0.9);
-  c.quadraticCurveTo(0.1, -0.86, 0, -0.62);
-  c.quadraticCurveTo(-0.1, -0.86, -0.3, -0.9);
-  c.bezierCurveTo(-0.8, -0.75, -0.95, 0.35, 0, 0.9);
-  c.closePath();
+// a small seeded random, so the paper and the petals' fibres don't change on every rebuild
+const seeded = s => () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+// gaussian, for the spread of a streamer
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(TAU * Math.random());
+
+// Washi fibre: long, faint, curving kozo fibres, light and dark, over a fine grain.
+// Tiles (fibres crossing the border are drawn again on the other side).
+function makeFibre(P, dpr) {
+  const S = Math.round(320 * dpr), cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const c = cv.getContext('2d'), r = seeded(7);
+  const img = c.createImageData(S, S), d = img.data;
+  for (let k = 0; k < d.length; k += 4) {
+    const v = r() < 0.5 ? 0 : 255; d[k] = d[k + 1] = d[k + 2] = v; d[k + 3] = r() * 255 * P.fibre * 0.5;
+  }
+  c.putImageData(img, 0, 0);
+  c.lineCap = 'round';
+  for (let n = 0; n < 200; n++) {
+    const x = r() * S, y = r() * S, a = r() * TAU, len = (14 + r() * 50) * dpr, bend = (r() - 0.5) * len * 0.35;
+    const light = r() < 0.75;
+    c.strokeStyle = light ? `rgba(255,255,255,${(P.fibre * (0.4 + 0.8 * r())).toFixed(3)})` : `rgba(10,16,40,${(P.fibre * 0.45 * r()).toFixed(3)})`;
+    c.lineWidth = (0.4 + r() * 0.9) * dpr;
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      const x0 = x + ox, y0 = y + oy;
+      if (x0 < -len || x0 > S + len || y0 < -len || y0 > S + len) continue;
+      c.beginPath(); c.moveTo(x0, y0);
+      c.quadraticCurveTo(x0 + Math.cos(a) * len / 2 - Math.sin(a) * bend, y0 + Math.sin(a) * len / 2 + Math.cos(a) * bend,
+        x0 + Math.cos(a) * len, y0 + Math.sin(a) * len);
+      c.stroke();
+    }
+  }
+  return cv;
 }
-function oval(c) {
-  c.beginPath();
-  c.moveTo(0, 0.9);
-  c.bezierCurveTo(0.8, 0.4, 0.6, -0.7, 0, -0.9);
-  c.bezierCurveTo(-0.6, -0.7, -0.8, 0.4, 0, 0.9);
-  c.closePath();
+
+// The top edge of a sheet, in canvas pixels: a long, gentle swell, and a fine torn
+// deckle a pixel or so deep (washi tears along its fibres, not cleanly).
+function edgePts(li, W, H, dpr) {
+  const L = LAYERS[li], pts = [], step = 2 * dpr;
+  for (let x = -step; x <= W + step; x += step) {
+    const u = x / W;
+    const y = H * (L.edge + 0.03 * Math.sin(TAU * u * 0.7 + L.seed) + 0.017 * Math.sin(TAU * u * 1.8 + L.seed * 1.3)
+      + 0.006 * noise3(u * 9, L.seed, 0)) + dpr * 0.9 * noise3(x / (2.5 * dpr), L.seed, 3);
+    pts.push(x, y);
+  }
+  return pts;
 }
-const SHAPE_FNS = [notched, oval, oval];
-let sprites = [];   // sprites[layer][shape][color][curl] = { cv, w, h }
+function sheetPath(c, pts, W, H) {
+  c.beginPath(); c.moveTo(pts[0], H + 10);
+  for (let k = 0; k < pts.length; k += 2) c.lineTo(pts[k], pts[k + 1]);
+  c.lineTo(pts[pts.length - 2], H + 10); c.closePath();
+}
+
+let bgCv = null, sheetCv = [], sheetMask = null;   // sky + sheet 0 (opaque); sheets 1, 2; sheet 0's silhouette
+function buildPaper() {
+  const P = stage.pal, dpr = stage.dpr, W = stage.canvas.width, H = stage.canvas.height;
+  const mk = (w, h) => { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; return cv; };
+  const fib = makeFibre(P, dpr);
+  bgCv = mk(W, H); sheetCv = [null, mk(W, H), mk(W, H)];
+  // the sky paper: lit warm at the top (the one warm accent), cooling into the sky colour
+  const b = bgCv.getContext('2d');
+  const g = b.createLinearGradient(0, 0, 0, H * 0.5);
+  g.addColorStop(0, rgb(mix(P.sky, P.glow, P.glowA))); g.addColorStop(1, rgb(P.sky));
+  b.fillStyle = g; b.fillRect(0, 0, W, H);
+  b.fillStyle = b.createPattern(fib, 'repeat'); b.fillRect(0, 0, W, H);
+  for (let li = 0; li < LAYERS.length; li++) {
+    const c = li === 0 ? b : sheetCv[li].getContext('2d'), pts = edgePts(li, W, H, dpr);
+    const col = P['sheet' + li], top = pts.reduce((m, v, k) => (k & 1 ? Math.min(m, v) : m), H);
+    // a soft shade on whatever lies just behind the torn edge, so the sheets separate
+    c.save();
+    c.shadowColor = rgb(P.shade, P.halo * (0.55 + 0.2 * li)); c.shadowBlur = (16 + 6 * li) * dpr; c.shadowOffsetY = -2 * dpr;
+    sheetPath(c, pts, W, H); c.fillStyle = rgb(col); c.fill();
+    c.restore();
+    // dye pools a little deeper lower down the sheet (deepest at the front, toward 鉄紺)
+    c.save(); sheetPath(c, pts, W, H); c.clip();
+    const sg = c.createLinearGradient(0, top, 0, H);
+    sg.addColorStop(0, rgb(mix(col, P.rim, 0.05)));
+    sg.addColorStop(1, rgb(li === 2 ? mix(col, P.deep, 0.75) : mix(col, P.deep, 0.18)));
+    c.fillStyle = sg; c.fillRect(0, top - 4 * dpr, W, H);
+    c.fillStyle = c.createPattern(fib, 'repeat'); c.translate(li * 97 * dpr, li * 53 * dpr); c.fillRect(-W, -H, 3 * W, 3 * H);
+    c.restore();
+    // the torn edge shows the undyed white core of the fibres
+    c.save(); c.beginPath();
+    for (let k = 0; k < pts.length; k += 2) c[k ? 'lineTo' : 'moveTo'](pts[k], pts[k + 1] + 0.6 * dpr);
+    c.lineJoin = 'round';
+    c.strokeStyle = rgb(P.rim, P.rimA * 0.5); c.lineWidth = 2.6 * dpr; c.filter = `blur(${0.8 * dpr}px)`; c.stroke();
+    c.filter = 'none'; c.strokeStyle = rgb(P.rim, P.rimA); c.lineWidth = 0.8 * dpr; c.stroke();
+    c.restore();
+    if (li === 0) {
+      // sheet 0 (and everything in front of it) is paper that catches shadows; the sky is open air
+      sheetMask = mk(Math.ceil(W * SH_RES), Math.ceil(H * SH_RES));
+      const m = sheetMask.getContext('2d'); m.scale(SH_RES, SH_RES); sheetPath(m, pts, W, H); m.fill();
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Sprites: cut white washi petals, drawn once per layer/shape/tint/curl */
+/* ------------------------------------------------------------------ */
+const shapeFn = v => c => SK.petalPath(c, v);
+const SHAPE_FNS = [0, 1, 2].map(shapeFn);
+const SHAPE_W = [0.35, 0.45, 0.2];      // even, one lobe fuller (most), slim (a few)
+let sprites = [];   // sprites[layer][shape][tint][curl] = { cv, w, h }
+let shadows = [];   // shadows[layer][shape][curl]: soft silhouettes in the shade colour, at SH_RES
 function buildSprites() {
   const P = stage.pal, dpr = stage.dpr * RP.Stage2D.OVER;   // drawn larger, shrunk when placed (smoother edges)
-  const cols = [P.c0, P.c1, P.c2, P.c3];
-  const bg = mix(P.ground, P.wash, P.washStrength * 0.8);
-  // sprites[layer][shape][color][curl]: each petal drawn flat through fully curled
-  sprites = LAYERS.map(L => SHAPE_FNS.map(shape => cols.map(col0 => CURLS.map(k => {
-    const col = mix(col0, bg, L.tint || 0), backCol = mix(col, [255, 255, 255], 0.62);
-    const hollow = mix(col0, [70, 10, 40], 0.55).map(v => v | 0).join(',');
+  const hollow = P.hollow.map(v => v | 0).join(',');
+  // faint fibres inside a petal, the same per shape so a petal doesn't shimmer as it curls
+  const fibres = (c, seed, a) => {
+    const r = seeded(seed);
+    c.lineCap = 'round';
+    for (let n = 0; n < 9; n++) {
+      const x = r() * 1.2 - 0.6, y = r() * 1.6 - 0.8, ang = -1.4 + r() * 0.5 + (x < 0 ? 0 : 0.3), len = 0.3 + r() * 0.5;
+      c.beginPath(); c.moveTo(x, y);
+      c.quadraticCurveTo(x + Math.cos(ang) * len * 0.5 + (r() - 0.5) * 0.15, y + Math.sin(ang) * len * 0.5, x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      c.lineWidth = 0.012 + r() * 0.02;
+      c.strokeStyle = r() < 0.5 ? `rgba(${hollow},${(0.07 * a).toFixed(3)})` : `rgba(255,255,255,${(0.5 * a).toFixed(3)})`;
+      c.stroke();
+    }
+  };
+  // a cut-paper rim: a fine, broken, slightly fuzzy stroke in the face colour (the deckle),
+  // over a faint cool line that keeps the petal crisp on the pale scenes
+  const rim = (c, path, face, lw) => {
+    path(); c.lineWidth = lw; c.strokeStyle = rgb(P.edge, P.edgeA); c.stroke();
+    c.save(); c.setLineDash([0.012, 0.02, 0.006, 0.026]); path(); c.lineWidth = lw * 1.7; c.strokeStyle = `rgba(${face},0.22)`; c.stroke(); c.restore();
+  };
+  sprites = LAYERS.map((L, li) => SHAPE_FNS.map((shape, si) => SK.TINTS.map((T, ti) => CURLS.map(k => {
     const half = PETAL_LEN * L.s * stage.unit * dpr / 2;
     const w = Math.ceil(half * 2 + 4), h = w;
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const c = cv.getContext('2d');
     c.translate(w / 2, h / 2); c.scale(half, half);
-    const lw = Math.max(0.6, 0.8 * dpr * L.s) / half, edge = `rgba(0,0,0,${P.edge})`;
-    // a petal's colour: full at the tip, washed toward white at the base, a faint darker edge
+    const lw = Math.max(0.5, 0.7 * dpr * L.s) / half, face = SK.hex(T.face).join(',');
+    const back = mix(SK.hex(T.face), [214, 222, 236], 0.28);
     const front = (c, path) => {
-      c.save(); path(); c.clip();
-      c.fillStyle = rgb(col); c.fillRect(-1.2, -1.2, 2.4, 2.4);
-      const g = c.createRadialGradient(0, 0.9, 0, 0, 0.9, 1.3);
-      g.addColorStop(0, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = g; c.fillRect(-1.2, -1.2, 2.4, 2.4);
-      c.restore();
-      path(); c.lineWidth = lw; c.strokeStyle = edge; c.stroke();
+      SK.paintFace(c, path, ti, { fleck: 0.7 });
+      // a wash of gofun: paper first, blush only a hint (at 10 px a blush reads as pink paper)
+      c.save(); path(); c.clip(); c.fillStyle = 'rgba(255,253,249,0.22)'; c.fillRect(-1.2, -1.2, 2.4, 2.4);
+      fibres(c, 11 + si * 5 + ti, 1); c.restore();
+      rim(c, path, face, lw);
     };
-    // its back, seen where the tip folds over: paler and flat
-    const back = (c, path) => {
-      c.save(); path(); c.clip(); c.fillStyle = rgb(backCol); c.fillRect(-1.2, -1.2, 2.4, 2.4); c.restore();
-      path(); c.lineWidth = lw; c.strokeStyle = edge; c.stroke();
+    // its back, seen where the tip folds over: flatter, a little cooler, the same fibres
+    const backFn = (c, path) => {
+      c.save(); path(); c.clip(); c.fillStyle = rgb(back); c.fillRect(-1.2, -1.2, 2.4, 2.4);
+      fibres(c, 31 + si, 0.8); c.restore();
+      rim(c, path, back.map(v => v | 0).join(','), lw);
     };
-    RP.curlPetal(c, shape, k, -0.9, 0.9, front, back, { hollow });
+    RP.curlPetal(c, shape, k, -0.9, 0.9, front, backFn, { hollow });
+    // further planes are seen through more air: lose a little of themselves to the sky colour
+    if (L.tint > 0) {
+      c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = rgb(mix(P.sky, P['sheet' + li], 0.3), L.tint); c.fillRect(0, 0, w, h);
+      c.globalCompositeOperation = 'source-over';
+    }
     return { cv, w, h };
   }))));
+  // shadow silhouettes: the same curled outline, blurred (a petal a little off the paper)
+  const dS = stage.dpr * SH_RES, tmp = document.createElement('canvas');
+  const solid = (c, path) => { c.save(); path(); c.fillStyle = '#000'; c.fill(); c.restore(); };
+  shadows = LAYERS.map(L => SHAPE_FNS.map(shape => CURLS.map(k => {
+    const half = PETAL_LEN * L.s * stage.unit * dS / 2, r = (1.1 + 1.9 * L.shadow) * dS;
+    const w = Math.ceil(half * 2 + 4 + r * 5), h = w;
+    tmp.width = w; tmp.height = h;
+    const t = tmp.getContext('2d'); t.translate(w / 2, h / 2); t.scale(half, half);
+    RP.curlPetal(t, shape, k, -0.9, 0.9, solid, solid, {});
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const c = cv.getContext('2d');
+    c.filter = `blur(${r.toFixed(2)}px)`; c.drawImage(tmp, 0, 0); c.filter = 'none';
+    c.globalCompositeOperation = 'source-in'; c.fillStyle = rgb(P.shade); c.fillRect(0, 0, w, h);
+    return { cv, w, h };
+  })));
 }
 
 /* ------------------------------------------------------------------ */
@@ -237,7 +376,7 @@ const ph = new Float32Array(MAXN), phF = new Float32Array(MAXN), glide = new Flo
 const fall = new Float32Array(MAXN), resp = new Float32Array(MAXN), size = new Float32Array(MAXN), air = new Float32Array(MAXN);
 const curl = new Float32Array(MAXN), curlRest = new Float32Array(MAXN);
 const lay = new Uint8Array(MAXN), col = new Uint8Array(MAXN), shp = new Uint8Array(MAXN), alive = new Uint8Array(MAXN);
-let live = 0, target = 0, density = 1, first = true;
+let live = 0, target = 0, density = 1, first = true, fillAcc = 0;
 
 function pick(weights) {
   let r = Math.random();
@@ -245,16 +384,25 @@ function pick(weights) {
   return weights.length - 1;
 }
 const LAYER_W = LAYERS.map(L => L.share);
-function spawn(i, anywhere) {
-  const li = (lay[i] = pick(LAYER_W)), L = LAYERS[li], V = layerView(L);
-  const base = wind.P.base, dX = wind.dirX;
+// while a set is shaking the trees upwind, about `ribbon` of what comes loose arrives as one streamer
+const streaming = () => wind.ribbon > 0.2 && Math.random() < wind.ribbon;
+function spawn(i, anywhere, stream) {
+  // a streamer comes off one branch, so it travels in the plane nearest that branch's depth
+  const li = (lay[i] = stream ? clamp(Math.round(wind.source.z + 1), 0, LAYERS.length - 1) : pick(LAYER_W));
+  const L = LAYERS[li], V = layerView(L);
+  const base = wind.P.base, dX = wind.dirX, sgn = dX >= 0 ? 1 : -1;
   let x, y;
   if (anywhere) { x = rand(V.x0, V.x1); y = rand(V.y0, V.y1); }
-  else {
+  else if (stream) {
+    // in at the upwind edge, bunched around the source height of the visible view
+    const hh = stage.Hc / L.s, yb = stage.Hc - hh;
+    x = sgn > 0 ? V.x0 + 0.3 : V.x1 - 0.3;
+    y = clamp(yb + (wind.source.y + gauss() * wind.source.spread) * 2 * hh, V.y0 + 0.3, V.y1 - 0.3);
+  } else {
     // In through the upwind side or the top, where the air flows in, and as often as it
     // flows in: a spot where it comes in slowly gets fewer, so nothing piles into streaks.
     const side = Math.abs(dX) * base * 0.8 * (V.y1 - V.y0), top = 0.75 * (V.x1 - V.x0);
-    const sgn = dX >= 0 ? 1 : -1, fMax = base + wind.P.turb * 1.5 + 1.2;
+    const fMax = base + wind.P.turb * 1.5 + 1.2;
     for (let tries = 0; tries < 12; tries++) {
       const fromSide = Math.random() < side / (side + top);
       if (fromSide) { x = sgn > 0 ? V.x0 + 0.3 : V.x1 - 0.3; y = rand(V.y0, V.y1); }
@@ -267,16 +415,15 @@ function spawn(i, anywhere) {
   px[i] = x; py[i] = y;
   const w0 = windAt2(li, x, y);
   vx[i] = w0[0]; vy[i] = w0[1] - 0.5;
-  col[i] = pick(COLOR_WEIGHTS); shp[i] = (Math.random() * SHAPES) | 0;
-  const leaf = col[i] === 3;
+  col[i] = SK.pickTint(); shp[i] = pick(SHAPE_W);
   rot[i] = rand(0, TAU); spin[i] = rand(-1.5, 1.5); flip[i] = rand(0, TAU);
-  flipR[i] = rand(0.8, 2.2) * (Math.random() < 0.5 ? -1 : 1) * (leaf ? 0.7 : 1);
+  flipR[i] = rand(0.8, 2.2) * (Math.random() < 0.5 ? -1 : 1);
   ph[i] = rand(0, TAU); phF[i] = rand(1.6, 2.8); glide[i] = rand(0.35, 0.8);
   // heavier things lag the wind and carry on after it drops
   const weight = Math.random();
   resp[i] = 2.6 + 3.4 * (1 - weight);
-  fall[i] = rand(0.5, 0.85) * (leaf ? 1.15 : 1);
-  size[i] = 1 + 0.6 * (Math.random() * 4 / 3 - 2 / 3);
+  fall[i] = rand(0.5, 0.85);
+  size[i] = 0.7 + 0.7 * Math.pow(Math.random(), 1.4);   // 0.7..1.4x, most near 1
   air[i] = 0;
   curlRest[i] = rand(0.3, 0.8); curl[i] = curlRest[i];
   alive[i] = 1; live++;
@@ -284,9 +431,19 @@ function spawn(i, anywhere) {
 
 function updateParticles(dt) {
   target = Math.min(MAXN, Math.round(BASE * density * (0.25 + 1.75 * Math.pow(wind.I, 1.3))));
-  let budget = first ? target : Math.ceil(Math.max(0, target - live) * Math.min(1, dt * 1.5)) + 2;
-  for (let i = 0; i < MAXN && budget > 0 && live < target; i++) if (!alive[i]) { spawn(i, first); budget--; }
+  // The breath gates the refill: in a lull (shed ≈ 0.2) the gaps left by petals that blow
+  // away fill slowly, so the planes thin and clear; in a set (shed up to ≈ 1.6+) they pour in.
+  const shed = wind.shed;
+  if (first) { for (let i = 0; i < MAXN && live < target; i++) if (!alive[i]) spawn(i, true, false); }
+  else {
+    const deficit = Math.max(0, target - live);
+    fillAcc = Math.min(deficit, fillAcc + deficit * (1.5 + 2.5 * wind.I) * shed * shed * dt);
+    let n = fillAcc | 0; fillAcc -= n;
+    for (let i = 0; i < MAXN && n > 0 && live < target; i++) if (!alive[i]) { spawn(i, false, streaming()); n--; }
+  }
   first = false;
+  // an exit is replaced at once only as often as the trees are shedding; otherwise its slot waits for the refill
+  const pRe = clamp((shed - 0.3) / 0.9, 0, 1);
   const views = LAYERS.map(layerView);
   for (let i = 0; i < MAXN; i++) {
     if (!alive[i]) continue;
@@ -312,7 +469,7 @@ function updateParticles(dt) {
     flip[i] += flipR[i] * (0.5 + sp * 0.05 + Math.min(a, 6) * 0.15) * dt;
     if (py[i] < V.y0 || px[i] < V.x0 - 1 || px[i] > V.x1 + 1 || py[i] > V.y1 + 3) {
       alive[i] = 0; live--;
-      if (live < target) spawn(i, false);
+      if (live < target && Math.random() < pRe) spawn(i, false, streaming());
     }
   }
 }
@@ -361,11 +518,12 @@ function drawTrails(c) {
 /* Frame                                                               */
 /* ------------------------------------------------------------------ */
 let gridTurn = 0, rebuildT = 0, shadowCv = null, maskCv = null;
-stage.onResize(() => { wind.W = stage.halfW; sizeShadow(); if (stage.pal.c0) buildSprites(); });
+function rebuild() { buildPaper(); buildSprites(); }
+stage.onResize(() => { wind.W = stage.halfW; sizeShadow(); if (stage.sceneKey) rebuild(); });
 sizeShadow();
 stage.onScene(key => {
-  document.documentElement.dataset.theme = key === 'dark' ? 'dark' : 'light';
-  buildSprites();
+  document.documentElement.dataset.theme = key === 'aizome' ? 'dark' : 'light';
+  rebuild();
 });
 
 function update(dt) {
@@ -378,59 +536,57 @@ function update(dt) {
 function drawLayer(c, li) {
   const S = sprites[li], L = LAYERS[li], P = stage.pal, dpr = stage.dpr;
   const cx = stage.w / 2 * dpr, cy = stage.h / 2 * dpr, u = stage.unit * L.s * dpr, Hc = stage.Hc;
-  // paper shadow: this plane's petals, offset down-right, falling only on petals
-  // further back (mask holds their silhouettes); in mid-air there is nothing else to catch it
-  if (L.shadow > 0 && li > 0) {
-    const sc = shadowCv.getContext('2d'), off = (3 + 5 * L.shadow) * dpr;
-    sc.setTransform(1, 0, 0, 1, 0, 0); sc.globalCompositeOperation = 'source-over';
-    sc.clearRect(0, 0, shadowCv.width, shadowCv.height);
-    placeAll(sc, li, S, cx + off * 0.6, cy + off, u, Hc);
-    sc.setTransform(1, 0, 0, 1, 0, 0);
-    sc.globalCompositeOperation = 'source-in';
-    sc.fillStyle = rgb(P.shade); sc.fillRect(0, 0, shadowCv.width, shadowCv.height);
-    sc.globalCompositeOperation = 'destination-in';
-    sc.drawImage(maskCv, 0, 0);
-    sc.globalCompositeOperation = 'source-over';
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.globalAlpha = P.shadowA * L.shadow;
-    c.drawImage(shadowCv, 0, 0);
-    c.globalAlpha = 1;
-  }
-  placeAll(c, li, S, cx, cy, u, Hc);
-  if (li < LAYERS.length - 1) placeAll(maskCv.getContext('2d'), li, S, cx, cy, u, Hc);
+  const h = SH_RES;
+  // paper shadow: this plane's petals, offset down-right, falling only on paper behind
+  // them (mask: the sheets and the petals further back); the open sky catches nothing
+  const sc = shadowCv.getContext('2d'), off = (2 + 5 * L.shadow) * dpr * h;
+  sc.setTransform(1, 0, 0, 1, 0, 0); sc.globalCompositeOperation = 'source-over';
+  sc.clearRect(0, 0, shadowCv.width, shadowCv.height);
+  placeAll(sc, li, shadows[li], false, (cx + off * 0.6 / h) * h, (cy + off / h) * h, u * h, Hc, 1);
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.globalCompositeOperation = 'destination-in';
+  sc.drawImage(maskCv, 0, 0);
+  sc.globalCompositeOperation = 'source-over';
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = P.shadowA * L.shadow;
+  c.drawImage(shadowCv, 0, 0, stage.canvas.width, stage.canvas.height);
+  c.globalAlpha = 1;
+  placeAll(c, li, S, true, cx, cy, u, Hc, 1 / RP.Stage2D.OVER);
+  if (li < LAYERS.length - 1) placeAll(maskCv.getContext('2d'), li, S, true, cx * h, cy * h, u * h, Hc, h / RP.Stage2D.OVER);
 }
-function placeAll(c, li, S, cx, cy, u, Hc) {
+// S: sprites[li] (tinted, by shape/tint/curl) or shadows[li] (by shape/curl); k: sprite px → canvas px
+function placeAll(c, li, S, tinted, cx, cy, u, Hc, k) {
   for (let i = 0; i < MAXN; i++) {
     if (!alive[i] || lay[i] !== li) continue;
-    const sp = S[shp[i]][col[i]][Math.min(3, (curl[i] * 3 + 0.5) | 0)];
+    const ci = Math.min(3, (curl[i] * 3 + 0.5) | 0);
+    const sp = tinted ? S[shp[i]][col[i]][ci] : S[shp[i]][ci];
     const sx = cx + px[i] * u, sy = cy - (py[i] - Hc) * u;
-    // a cartoon turn: it rocks and narrows a little, flat to the plane, never edge-on
+    // a paper turn: it rocks and narrows a little, flat to the plane, never edge-on
     const turn = Math.cos(flip[i]);
     const fx = (turn < 0 ? -1 : 1) * (0.5 + 0.5 * Math.abs(turn)) * size[i], fy = size[i];
     const cr = Math.cos(rot[i]), sr = Math.sin(rot[i]);
-    const ox = fx / RP.Stage2D.OVER, oy = fy / RP.Stage2D.OVER;
+    const ox = fx * k, oy = fy * k;
     c.setTransform(cr * ox, sr * ox, -sr * oy, cr * oy, sx, sy);
     c.drawImage(sp.cv, -sp.w / 2, -sp.h / 2);
   }
 }
 function sizeShadow() {
-  const mk = () => { const cv = document.createElement('canvas'); cv.width = stage.canvas.width; cv.height = stage.canvas.height; return cv; };
+  const mk = () => { const cv = document.createElement('canvas'); cv.width = Math.ceil(stage.canvas.width * SH_RES); cv.height = Math.ceil(stage.canvas.height * SH_RES); return cv; };
   shadowCv = mk(); maskCv = mk();
 }
 
 function draw(c, dt) {
-  const P = stage.pal, W = stage.canvas.width, H = stage.canvas.height;
-  if (!sprites.length) return;
-  if (stage.easing > 0 && (rebuildT += dt) > 0.3) { rebuildT = 0; buildSprites(); }
-  // the ground: the wash strongest at the top, easing into the plain ground
+  if (!sprites.length || !bgCv) return;
+  if (stage.easing > 0 && (rebuildT += dt) > 0.3) { rebuildT = 0; rebuild(); }
+  // back to front: sky and the far sheet, then each plane's petals and the next sheet over them
   c.setTransform(1, 0, 0, 1, 0, 0);
-  const g = c.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, rgb(mix(P.ground, P.wash, P.washStrength)));
-  g.addColorStop(0.75, rgb(mix(P.ground, P.wash, P.washStrength * 0.45)));
-  g.addColorStop(1, rgb(mix(P.ground, P.wash, P.washStrength * 0.3)));
-  c.fillStyle = g; c.fillRect(0, 0, W, H);
-  const mc = maskCv.getContext('2d'); mc.setTransform(1, 0, 0, 1, 0, 0); mc.clearRect(0, 0, maskCv.width, maskCv.height);
-  for (let li = 0; li < LAYERS.length; li++) drawLayer(c, li);
+  c.drawImage(bgCv, 0, 0);
+  const mc = maskCv.getContext('2d'); mc.setTransform(1, 0, 0, 1, 0, 0);
+  mc.clearRect(0, 0, maskCv.width, maskCv.height); mc.drawImage(sheetMask, 0, 0);
+  for (let li = 0; li < LAYERS.length; li++) {
+    if (li > 0) { c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(sheetCv[li], 0, 0); }
+    drawLayer(c, li);
+  }
   drawTrails(c);
 }
 
@@ -444,7 +600,7 @@ const panel = new RP.Panel({
   onLines: on => { showLines = on; },
   hint: 'Drag to blow (mostly the front layer). Tap for a whirl in the front layer. Keys 1–6 pick a wind.',
 });
-stage.applyScene(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', true);
+stage.applyScene('aizome', true);
 for (let i = 0; i < 3; i++) sampleGrid(i);
 
 /* For tools/flow.js: how clumped the petals are, how alike neighbouring layers move,

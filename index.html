@@ -7,28 +7,29 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500&family=IBM+Plex+Mono:wght@400&display=swap">
 <style>
-/* Layout: a short masthead, then a two-column grid of render cards (poster, name, what moves it, measured numbers). */
+/* Layout: a short masthead, then a two-column grid of render cards (poster, name, what moves it, measured numbers).
+   The house look (AESTHETIC.md): unbleached paper and ink by day, iron navy by night, indigo as the one accent. */
 :root {
-  --bg: #eef0f2;
-  --surface: #ffffff;
-  --ink: #16191d;
-  --muted: #5d6670;
-  --line: rgba(22, 25, 29, 0.12);
-  --accent: #2f6fd6;
-  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
-  --body: "Inter", system-ui, -apple-system, sans-serif;
+  --bg: #f4efe4;
+  --surface: #fbf8f1;
+  --ink: #23202a;
+  --muted: #6c6670;
+  --line: rgba(35, 32, 42, 0.13);
+  --accent: #1d5a7e;
+  --display: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
+  --body: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, -apple-system, sans-serif;
   --data: "IBM Plex Mono", ui-monospace, Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f1215; --surface: #171b20; --ink: #e9edf1; --muted: #98a2ad; --line: rgba(233, 237, 241, 0.12); --accent: #7fb0ff;
+    --bg: #12162c; --surface: #1a1f3a; --ink: #f1ece6; --muted: #a39fae; --line: rgba(241, 236, 230, 0.12); --accent: #8fbfe0;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0f1215; --surface: #171b20; --ink: #e9edf1; --muted: #98a2ad; --line: rgba(233, 237, 241, 0.12); --accent: #7fb0ff;
+  --bg: #12162c; --surface: #1a1f3a; --ink: #f1ece6; --muted: #a39fae; --line: rgba(241, 236, 230, 0.12); --accent: #8fbfe0;
   color-scheme: dark;
 }
 body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.55; }
@@ -40,6 +41,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--b
   display: flex; flex-direction: column; gap: 40px;
 }
 header { display: flex; flex-direction: column; gap: 10px; max-width: 62ch; }
+h1 .jp { font-size: 0.42em; color: var(--muted); font-weight: 500; letter-spacing: 0.1em; margin-left: 0.3em; white-space: nowrap; }
 h1 { font-family: var(--display); font-weight: 700; font-size: clamp(34px, 6vw, 56px); line-height: 1.02; margin: 0; letter-spacing: -0.02em; text-wrap: balance; }
 header p { margin: 0; color: var(--muted); font-size: 17px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 24px; }
@@ -64,52 +66,52 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
 <body>
 <div class="wrap">
   <header>
-    <h1>Render Portfolio</h1>
-    <p>Real-time particle studies in the browser. Each one is driven by a simulated field rather than scripted paths, so the motion keeps finding new shapes.</p>
+    <h1>Render Portfolio <span class="jp" lang="ja">花の吹雪</span></h1>
+    <p>Real-time particle studies in the browser, driven by a simulated wind rather than scripted paths. The wind breathes: it lulls, gathers and lets go in sets, and the petals come with each gust.</p>
   </header>
 
   <main class="grid">
     <a class="card" href="renders/hanafubuki/index.html">
-      <div class="poster"><img src="renders/hanafubuki/poster.jpg" alt="Cherry blossom petals swirling across a dusk sky" width="1200" height="750"></div>
+      <div class="poster"><img src="renders/hanafubuki/poster.jpg" alt="White cherry blossom petals lit warm by distant lanterns, blowing through an indigo night" width="1200" height="750"></div>
       <div class="meta">
         <div class="title"><h2>Hanafubuki</h2><span class="jp" lang="ja">花吹雪</span><span class="open">Open →</span></div>
-        <p>Sakura petals in a wind that eases from still air to a petal blizzard: curl-noise swirls, travelling gust fronts and rolling eddies. Drag to blow, tap for a whirl.</p>
+        <p>Yozakura: near-white petals lit by lanterns against indigo, warm where light comes through them, a few out of focus right in front of the lens. Each gust set carries a streamer of petals. Drag to blow, tap for a whirl.</p>
         <div class="spec"><span>GPU simulation</span><span>up to 57,000 petals</span><span>120 fps on M1 Max</span></div>
       </div>
     </a>
 
     <a class="card" href="renders/hanafubuki-2d/index.html">
-      <div class="poster"><img src="renders/hanafubuki-2d/poster.jpg" alt="Pink and white petals swept in swirls across a soft pink wash" width="1200" height="750"></div>
+      <div class="poster"><img src="renders/hanafubuki-2d/poster.jpg" alt="White petals with crisp shapes on a cool grey, grainy ground, like a woodblock print" width="1200" height="750"></div>
       <div class="meta">
         <div class="title"><h2>Hanafubuki 2D</h2><span class="jp" lang="ja">花吹雪</span><span class="open">Open →</span></div>
-        <p>The Kami Keys Seasons look (flat petals with a white blush, three depths over a soft wash) carried on the full wind field: swirls, gust fronts and eddies.</p>
-        <div class="spec"><span>Canvas 2D</span><span>5,000 petals at 120 fps on M1 Max</span></div>
+        <p>A woodblock print on a cloudy blossom day: white petals with crisp edges and a blush at the base, three depths over a cool, grainy ground.</p>
+        <div class="spec"><span>Canvas 2D</span><span>120 fps on M1 Max</span></div>
       </div>
     </a>
 
     <a class="card" href="renders/hanafubuki-layers/index.html">
-      <div class="poster"><img src="renders/hanafubuki-layers/poster.jpg" alt="Petals on three paper-like layers with soft shadows, swirling over a deep plum wash" width="1200" height="750"></div>
+      <div class="poster"><img src="renders/hanafubuki-layers/poster.jpg" alt="White paper petals on three indigo-dyed paper planes with soft cast shadows" width="1200" height="750"></div>
       <div class="meta">
         <div class="title"><h2>Hanafubuki Layers</h2><span class="jp" lang="ja">花吹雪</span><span class="open">Open →</span></div>
-        <p>A cut-paper take: three flat planes, each with its own 2D wind, so petals and their swirls stay in their layer. Depth from parallax, a paler tint further back and soft paper shadows.</p>
+        <p>Cut washi: three indigo-dyed paper planes, paler toward the back, each with its own 2D wind. White paper petals cast soft indigo shadows on the planes behind.</p>
         <div class="spec"><span>Canvas 2D</span><span>120 fps on M1 Max</span></div>
       </div>
     </a>
 
     <a class="card" href="renders/hanafubuki-layers-3d/index.html">
-      <div class="poster"><img src="renders/hanafubuki-layers-3d/poster.jpg" alt="Curled 3D cherry blossom petals on three flat layers over a soft pink wash" width="1200" height="750"></div>
+      <div class="poster"><img src="renders/hanafubuki-layers-3d/poster.jpg" alt="Curled 3D cherry blossom petals on three flat layers at dawn, glowing where the low sun shines through them" width="1200" height="750"></div>
       <div class="meta">
         <div class="title"><h2>Hanafubuki Layers 3D</h2><span class="jp" lang="ja">花吹雪</span><span class="open">Open →</span></div>
-        <p>The Layers planes and winds with every petal a small curled 3D mesh: it turns, cups and uncurls smoothly, with soft light across the curve and paper shadows on the planes behind.</p>
+        <p>The Layers planes at dawn, with every petal a small curled 3D mesh. It glows warm when the low sun is behind it and picks up the cool sky on its shaded side.</p>
         <div class="spec"><span>WebGL 2 + Canvas 2D</span><span>120 fps on M1 Max</span></div>
       </div>
     </a>
 
     <a class="card" href="renders/hanafubuki-anime/index.html">
-      <div class="poster"><img src="renders/hanafubuki-anime/poster.jpg" alt="Anime-style cherry blossom branch shedding petals across a blue sky with cumulus clouds" width="1200" height="750"></div>
+      <div class="poster"><img src="renders/hanafubuki-anime/poster.jpg" alt="A painted cherry blossom branch against a low afternoon sun, shedding backlit petals" width="1200" height="750"></div>
       <div class="meta">
         <div class="title"><h2>Hanafubuki Anime</h2><span class="jp" lang="ja">花吹雪</span><span class="open">Open →</span></div>
-        <p>The same wind, painted like an anime background: cel-shaded petals, puffy cumulus, light rays, speed lines in the gusts and a branch that sways and sheds.</p>
+        <p>A painted anime background: a low sun behind the branch, petals with glowing rims, layered clouds and haze. The branch leans into each gust set and sheds a streamer.</p>
         <div class="spec"><span>Canvas 2D</span><span>120 fps on M1 Max</span></div>
       </div>
     </a>
@@ -139,7 +141,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
     </div>
   </main>
 
-  <footer>WebGL 2 and Three.js. Open on a desktop browser for the full particle counts.</footer>
+  <footer>WebGL 2 and Three.js. Open on a desktop browser for the full particle counts. How the petals, colours and gusts are chosen: <a href="AESTHETIC.md" style="color: var(--accent)">AESTHETIC.md</a>.</footer>
 </div>
 </body>
 </html>

@@ -1,13 +1,14 @@
 # Render Portfolio
 
-Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that links to each one.
+Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that links to each one. All of them share one look, set out in [AESTHETIC.md](AESTHETIC.md): near-white Somei-Yoshino petals with the colour at the base, scenes built on value contrast from the traditional Japanese colours, and a wind that breathes in sets.
 
 | Render | What it is | Status |
 |---|---|---|
-| [Hanafubuki](renders/hanafubuki/) | Sakura petals in a wind that eases from still air to a petal blizzard | Done |
-| [Hanafubuki 2D](renders/hanafubuki-2d/) | The Kami Keys Seasons look (flat petals over a soft wash) on the same wind | Done |
-| [Hanafubuki Layers](renders/hanafubuki-layers/) | Cut-paper planes, each with its own 2D wind, so petals and swirls stay in their layer | Done |
-| [Hanafubuki Anime](renders/hanafubuki-anime/) | The same wind as a painted anime scene: cel-shaded petals, cumulus, swaying branch | Done |
+| [Hanafubuki](renders/hanafubuki/) | Petals at night under lanterns (also dusk and a cloudy day), from still air to a petal blizzard | Done |
+| [Hanafubuki 2D](renders/hanafubuki-2d/) | A woodblock print on a cloudy blossom day: crisp white petals on a cool, grainy ground | Done |
+| [Hanafubuki Layers](renders/hanafubuki-layers/) | Cut washi: indigo-dyed paper planes, each with its own 2D wind | Done |
+| [Hanafubuki Layers 3D](renders/hanafubuki-layers-3d/) | The planes at dawn, with curled 3D petals lit through by a low sun | Done |
+| [Hanafubuki Anime](renders/hanafubuki-anime/) | A painted afternoon: low sun, backlit petals, a branch that sheds in sets | Done |
 | Autumn leaves | Same wind field, heavier leaves | Planned |
 | Snowfall | Same wind field, snow | Planned |
 | Fish | A flocking school in moving water | Planned |
@@ -18,9 +19,11 @@ No build step. Open any `index.html` straight from disk, or serve the folder.
 
 ```
 index.html              showcase
+AESTHETIC.md            the house look: petals, colour, gusting
 renders/<name>/         one render per folder: index.html + poster.jpg
 shared/
   noise.js              CPU simplex noise and small helpers
+  sakura.js             RP.Sakura: traditional colours, the petal outline (2D path and mesh), tints, face painting
   glsl.js               GLSL chunks: simplex noise, wind field, quaternions, RNG
   wind.js               RP.Wind: the shared wind field and its intensity scale
   gpgpu.js              RP.GPGPU: particle state in float textures, one MRT pass per frame
@@ -46,7 +49,9 @@ Everything is plain scripts that attach to `window.RP`, so pages work from `file
 - **Gust fronts**: waves that travel downwind with a sharp leading edge and a long tail. They speed particles up, lift them at the front and veer them sideways. Strong gusts drag a rolling eddy behind them.
 - **Vortices**: Lamb–Oseen cores, short-lived, some lying on their side, some upright like dust devils.
 
-One intensity value from 0 to 1 sets all of it (base speed, turbulence, gust and vortex rates), and it eases toward its target over a few seconds, so moving between presets always flows. `RP.Wind` runs the gust and vortex lifecycles on the CPU and packs them into uniforms. The GPU evaluates the field per particle (`RP.glsl.wind`). `RP.Wind.windAt` is a CPU copy used for the m/s readout. The 2D renders read `RP.Wind`'s state (intensity, direction, gusts, eddies, pointer strokes) and build their own 2D field from it (see below). **Change both together.**
+- **The breath**: gusts no longer arrive at random. The wind runs a cycle of lull → swell → a set of one to three gust fronts (each weaker than the last) → linger. The steady wind dips in the lull and surges in the set (`wind.breath`). `wind.shed` says how fast petals come loose: sparse in the lull, a burst with each front. Renders gate their spawning by it. While `wind.ribbon` is high, they bring new petals in around `wind.source` (a height and depth picked for each set), so a gust arrives carrying a streamer. That bunching comes from where petals enter, not from the air, so the field stays divergence-free. Below a breeze there are no sets, only a slow breathing. See [AESTHETIC.md](AESTHETIC.md).
+
+One intensity value from 0 to 1 sets all of it (base speed, turbulence, gust and vortex rates), and it eases toward its target over a few seconds, so moving between presets always flows. `RP.Wind` runs the breath, the gust and the vortex lifecycles on the CPU and packs them into uniforms. The GPU evaluates the field per particle (`RP.glsl.wind`). `RP.Wind.windAt` is a CPU copy used for the m/s readout. The 2D renders read `RP.Wind`'s state (intensity, direction, gusts, eddies, pointer strokes) and build their own 2D field from it (see below). **Change both together.**
 
 References behind the approach: Bridson, *Curl-Noise for Procedural Fluid Flow* (2007), and Sucker Punch's vorticle wind in *Ghost of Tsushima*.
 
@@ -98,3 +103,7 @@ So 2D canvases now default to the device's full density (up to 3x, dropping to 2
 ## Hanafubuki Layers 3D
 
 Layers with the petals drawn as an instanced 3D mesh in WebGL 2 instead of pre-drawn pictures, so nothing swaps between drawings: the curl is a height field in the vertex shader (cup across, bend along, a slight twist) with its own normals, and the shape (notched or oval) is set per petal in the same shader. A petal turns about its length (lingering face-on, passing quickly through edge-on, where its cup still shows), rocks a little and turns in its plane; it never leaves its plane. Each petal gets its own slice of the depth buffer, so petals in a plane stack cleanly and a curled petal covers itself correctly. Paper shadows use the stencil buffer: a plane's shadow lands only on petals already drawn behind it, each pixel darkened once. The wind, inflow and panel are Layers'.
+
+## Hanafubuki at night
+
+The 3D render opens on 夜桜 (Yozakura): lanterns behind the viewer light every petal face turned toward us warm, while the night stays cool in the shade. A thin petal glows when light comes through it (the back term). An edge-on petal gets a faint rim instead of a dark line. One petal in 240 is drawn as if it were passing just in front of the lens: it slides along its line of sight to 2 to 4 units from the camera, so it stays in the same place on screen but much larger. It is drawn soft-edged in a second pass without writing depth. That gives the frame an out-of-focus foreground without simulating one. Petals wait (dead) after they leave or have rested, and come loose again at a rate set by `wind.shed`, so the air thins in a lull. In a gust set, many of them enter through the upwind face as one streamer around `wind.source`. 120 fps at every preset on M1 Max.

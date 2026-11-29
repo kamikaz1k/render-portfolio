@@ -11,17 +11,20 @@
 <link rel="stylesheet" href="../../shared/panel.css">
 </head>
 <body>
-<div class="rp-stage" id="stage" aria-label="Cherry blossom petals carried on the wind over a soft pink wash. Drag to blow wind, tap to make a whirl."></div>
+<div class="rp-stage" id="stage" aria-label="White cherry blossom petals carried on the wind over a grey, grainy paper ground, like a woodblock print. Drag to blow wind, tap to make a whirl."></div>
 
 <script src="../../shared/noise.js"></script>
+<script src="../../shared/sakura.js"></script>
 <script src="../../shared/wind.js"></script>
 <script src="../../shared/stage2d.js"></script>
 <script src="../../shared/petal2d.js"></script>
 <script src="../../shared/panel.js"></script>
 <script>
-/* Hanafubuki 2D: the Kami Keys "Seasons" look (flat petals with a white blush at
-   the base and a faint edge, a few green leaves, three depths over a soft wash)
-   carried on the shared wind field: curl-noise swirls, gust fronts, eddies. */
+/* Hanafubuki 2D: a woodblock print on a grey spring day (see AESTHETIC.md). White
+   petals with crisp shapes and a thin cool edge, blushing only at the claw, in three
+   depths over a cool, flat, grainy ground; the far ones lost in the air colour.
+   Carried on the shared wind field, and spawned with its breath: the air thins in
+   a lull and each set pours petals in as a streamer from one branch upwind. */
 /* The wind per layer is the shared RP.Wind's state applied in 2D and kept
    divergence-free, so petals neither bunch nor thin as if moving in depth: one
    stream function read at each layer's depth (neighbouring layers move alike),
@@ -42,11 +45,12 @@ const MAXN = NARROW ? 2500 : 8000;        // particle slots
 const BASE = NARROW ? 380 : 800;          // particles at intensity ≈ 0.5, density 100%
 const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/* Far, middle, near (drawn in that order). Far ones are smaller, slower and fainter. */
+/* Far, middle, near (drawn in that order). Far ones are smaller, slower and sink into
+   the air colour (haze), the way a print fades its distance into the ground. */
 const LAYERS = [
-  { s: 0.55, z: -7, share: 0.34, fade: 0.5 },
-  { s: 0.76, z: -3, share: 0.33, fade: 0.25 },
-  { s: 1.00, z: 0.5, share: 0.33, fade: 0 },
+  { s: 0.55, z: -7, share: 0.34, haze: 0.5, alpha: 0.9 },
+  { s: 0.76, z: -3, share: 0.33, haze: 0.22, alpha: 0.96 },
+  { s: 1.00, z: 0.5, share: 0.33, haze: 0, alpha: 1 },
 ];
 const PETAL_LEN = 0.36;   // world units at s = 1 (about 30 px on a laptop screen)
 const PSI_ALIGN = 0.75;   // 0: waves fixed in each layer's world, 1: fixed on screen
@@ -61,23 +65,33 @@ const PRESETS = [
   { name: 'Blizzard', I: 0.96 },
 ];
 
-/* Kami Keys spring palettes: deep pink, pink, white, leaf green. */
+/* Scenes. Value carries the picture: near-white petals on a ground that is cooler and
+   greyer (or, in Sumi, far darker) than they are. Pink belongs to the petals' claws only.
+     ground, bokashi  the flat ground, and the graded band at the top of the sheet
+     edge, edgeA      the petal's thin key-block line
+     grain            how strongly the paper's grain prints through
+     haze             how far the distant petals sink into the ground colour
+     ink              the wind lines' colour */
+const INK = RP.Sakura.INK;
 const SCENES = {
-  light: {
-    label: 'Light',
-    ground: '#f7f2f4', wash: '#f4a9c4', washStrength: 0.42,
-    c0: '#e4558f', c1: '#f28cb1', c2: '#ffffff', c3: '#6bb673',
-    edge: 0.12, trail: '#d9668f',
+  hanagumori: {
+    label: '花曇り Hanagumori',
+    ground: '#d5d2da', bokashi: INK.hatoba, bokashiA: 0.34, foot: '#cbc8d1',
+    edge: '#5f5b6c', edgeA: 0.62, hollow: '#8a8498', grain: 0.5, haze: 1, ink: INK.sumi, inkA: 0.55,
   },
-  dark: {
-    label: 'Dark',
-    ground: '#141015', wash: '#7a3a55', washStrength: 0.55,
-    c0: '#f7a8c6', c1: '#ee7fa8', c2: '#ffe9f1', c3: '#7cc383',
-    edge: 0.18, trail: '#f2a5c3',
+  kinari: {
+    label: '生成 Kinari',
+    ground: '#ebe2cd', bokashi: '#b9a184', bokashiA: 0.26, foot: '#e2d6bd',
+    edge: '#6e5d4e', edgeA: 0.6, hollow: '#97836f', grain: 0.55, haze: 1, ink: INK.sumi, inkA: 0.55,
+  },
+  sumi: {
+    label: '墨 Sumi',
+    ground: '#262226', bokashi: '#0c0a0d', bokashiA: 0.55, foot: '#2c282c',
+    edge: '#100d10', edgeA: 0.5, hollow: '#6c6676', grain: 0.45, haze: 0.4, ink: INK.gofun, inkA: 0.4,
   },
 };
-const COLOR_WEIGHTS = [0.36, 0.4, 0.24];   // deep pink, pink, white: petals only, no leaves
-const SHAPES = 3;                                // notched, oval, oval (as Kami Keys)
+const VARIANT_W = [0.35, 0.45, 0.2];   // petalPath: even, one lobe fuller (most), slim
+const NARROW_X = 0.84;                 // petal width in the sprites, relative to petalPath
 
 /* ------------------------------------------------------------------ */
 /* Setup                                                               */
@@ -170,59 +184,103 @@ function windAt2(li, x, y) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sprites, drawn once per layer, shape and colour (as Kami Keys draws) */
+/* Sprites: per layer, petal variant, tint and curl, drawn once        */
 /* ------------------------------------------------------------------ */
-// shapes in a unit box, base at y = +0.9, tip at y = -0.9 (half = 1)
-function notched(c) {
-  c.beginPath();
-  c.moveTo(0, 0.9);
-  c.bezierCurveTo(0.95, 0.35, 0.8, -0.75, 0.3, -0.9);
-  c.quadraticCurveTo(0.1, -0.86, 0, -0.62);
-  c.quadraticCurveTo(-0.1, -0.86, -0.3, -0.9);
-  c.bezierCurveTo(-0.8, -0.75, -0.95, 0.35, 0, 0.9);
-  c.closePath();
-}
-function oval(c) {
-  c.beginPath();
-  c.moveTo(0, 0.9);
-  c.bezierCurveTo(0.8, 0.4, 0.6, -0.7, 0, -0.9);
-  c.bezierCurveTo(-0.6, -0.7, -0.8, 0.4, 0, 0.9);
-  c.closePath();
-}
-const SHAPE_FNS = [notched, oval, oval];
-let sprites = [];   // sprites[layer][shape][color][curl] = { cv, w, h }
+let sprites = [];   // sprites[layer][variant][tint][curl] = { cv, w, h }
 function buildSprites() {
   const P = stage.pal, dpr = stage.dpr * RP.Stage2D.OVER;   // drawn larger, shrunk when placed (smoother edges)
-  const cols = [P.c0, P.c1, P.c2, P.c3];
-  const bg = mix(P.ground, P.wash, P.washStrength * 0.8);
-  // sprites[layer][shape][color][curl]: each petal drawn flat through fully curled
-  sprites = LAYERS.map(L => SHAPE_FNS.map(shape => cols.map(col0 => CURLS.map(k => {
-    const col = mix(col0, bg, L.tint || 0), backCol = mix(col, [255, 255, 255], 0.62);
-    const hollow = mix(col0, [70, 10, 40], 0.55).map(v => v | 0).join(',');
+  const S = RP.Sakura, air = rgb(P.ground);
+  const hollow = P.hollow.map(v => v | 0).join(',');
+  sprites = LAYERS.map(L => [0, 1, 2].map(variant => S.TINTS.map((T, tint) => CURLS.map(k => {
+    const shape = c => S.petalPath(c, variant);
     const half = PETAL_LEN * L.s * stage.unit * dpr / 2;
     const w = Math.ceil(half * 2 + 4), h = w;
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const c = cv.getContext('2d');
-    c.translate(w / 2, h / 2); c.scale(half, half);
-    const lw = Math.max(0.6, 0.8 * dpr * L.s) / half, edge = `rgba(0,0,0,${P.edge})`;
-    // a petal's colour: full at the tip, washed toward white at the base, a faint darker edge
+    // a little narrower than the shared outline: broad lobes over a pointed claw read as a
+    // heart at a few pixels across, an obovate petal does not
+    c.translate(w / 2, h / 2); c.scale(half * NARROW_X, half);
+    // far petals a touch soft, as if through the spring haze (it also keeps the tip's V
+    // from reading as a heart at that size)
+    c.filter = L.s < 0.6 ? `blur(${(0.3 * dpr).toFixed(2)}px)` : 'none';
+    // the key-block line: thin and cool, about 0.8 css px whatever the petal's size
+    const lw = Math.max(0.55, 0.75 * dpr * Math.sqrt(L.s)) / half, edge = rgb(P.edge, P.edgeA);
+    const line = path => { path(); c.lineWidth = lw; c.strokeStyle = edge; c.stroke(); };
+    // its face: the shared painting (white, blush and fleck at the claw, veins); far
+    // petals are too small to carry veins, they would only speckle
+    // (the blush is washed back a little: in a print the petal is white paper, pink only at the claw)
     const front = (c, path) => {
-      c.save(); path(); c.clip();
-      c.fillStyle = rgb(col); c.fillRect(-1.2, -1.2, 2.4, 2.4);
-      const g = c.createRadialGradient(0, 0.9, 0, 0, 0.9, 1.3);
-      g.addColorStop(0, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-      c.fillStyle = g; c.fillRect(-1.2, -1.2, 2.4, 2.4);
-      c.restore();
-      path(); c.lineWidth = lw; c.strokeStyle = edge; c.stroke();
+      S.paintFace(c, path, tint, { veins: L.s > 0.6 });
+      c.save(); path(); c.clip(); c.fillStyle = rgb(S.hex(INK.gofun), 0.35); c.fillRect(-1.2, -1.2, 2.4, 2.4); c.restore();
+      line(path);
     };
-    // its back, seen where the tip folds over: paler and flat
+    // its back, seen where the tip folds over: paler and flat, no blush
     const back = (c, path) => {
-      c.save(); path(); c.clip(); c.fillStyle = rgb(backCol); c.fillRect(-1.2, -1.2, 2.4, 2.4); c.restore();
-      path(); c.lineWidth = lw; c.strokeStyle = edge; c.stroke();
+      c.save(); path(); c.clip();
+      c.fillStyle = rgb(mix(S.hex(T.face), [255, 255, 255], 0.6)); c.fillRect(-1.2, -1.2, 2.4, 2.4);
+      c.restore(); line(path);
     };
-    RP.curlPetal(c, shape, k, -0.9, 0.9, front, back, { hollow });
+    // gentler than the default curl: a strongly cupped, narrowed petal reads as a cone at this size
+    RP.curlPetal(c, shape, k, -0.9, 0.9, front, back, { hollow, bow: 0.1, narrow: 0.16, fold: 0.2 });
+    // distance: the whole petal sinks toward the air colour (not just fades), so the far
+    // layer reads as air in front of the ground rather than as holes in it
+    if (L.haze) {
+      c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = air; c.globalAlpha = L.haze * P.haze; c.fillRect(0, 0, w, h);
+    }
     return { cv, w, h };
   }))));
+}
+
+/* ------------------------------------------------------------------ */
+/* The ground: flat colour, a bokashi at the top, paper grain            */
+/* ------------------------------------------------------------------ */
+// Grain is made once per size, as neutral grey around 128: fine fibre noise plus a soft
+// mottle where the pigment took unevenly (the baren's rubbing). It is printed onto the
+// scene's colours with soft-light, and the result baked into one canvas, so a frame
+// costs a single blit.
+let grainCv = null, groundCv = null;
+function buildGrain() {
+  const w = Math.max(2, Math.round(stage.w)), h = Math.max(2, Math.round(stage.h));   // css px: grain ~1 px
+  // a grey field around 128 from a noise function, at its own (low) resolution
+  const field = (fw, fh, f) => {
+    const cv = document.createElement('canvas'); cv.width = fw; cv.height = fh;
+    const c = cv.getContext('2d'), img = c.createImageData(fw, fh), d = img.data;
+    for (let y = 0, k = 0; y < fh; y++) for (let x = 0; x < fw; x++, k += 4) {
+      d[k] = d[k + 1] = d[k + 2] = 128 + f(x, y); d[k + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+    return cv;
+  };
+  grainCv = field(w, h, () => 80 * (Math.random() - 0.5));
+  const c = grainCv.getContext('2d');
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+  // fibres: short and only a little stretched along x, like washi rather than a planed board
+  c.globalAlpha = 0.28;
+  c.drawImage(field(Math.ceil(w / 3), Math.ceil(h / 1.5), (x, y) => 90 * noise3(x * 0.35, y * 0.5, 1.7)), 0, 0, w, h);
+  // mottle: where the pigment took unevenly under the baren
+  c.globalAlpha = 0.3;
+  c.drawImage(field(Math.ceil(w / 40), Math.ceil(h / 40), (x, y) => 80 * (noise3(x * 0.18, y * 0.18, 5.3) + 0.5 * noise3(x * 0.5, y * 0.5, 8.1))), 0, 0, w, h);
+  c.globalAlpha = 1;
+}
+function buildGround() {
+  const P = stage.pal, W = stage.canvas.width, H = stage.canvas.height;
+  if (!grainCv) buildGrain();
+  groundCv = groundCv || document.createElement('canvas');
+  if (groundCv.width !== W || groundCv.height !== H) { groundCv.width = W; groundCv.height = H; }
+  const c = groundCv.getContext('2d');
+  c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+  // flat ground easing a little toward the foot of the sheet
+  let g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, rgb(P.ground)); g.addColorStop(1, rgb(P.foot));
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  // the bokashi: a graded wipe of darker pigment across the top, as printers grade a sky
+  g = c.createLinearGradient(0, 0, 0, H * 0.42);
+  g.addColorStop(0, rgb(P.bokashi, P.bokashiA)); g.addColorStop(0.55, rgb(P.bokashi, P.bokashiA * 0.3)); g.addColorStop(1, rgb(P.bokashi, 0));
+  c.fillStyle = g; c.fillRect(0, 0, W, H * 0.42);
+  c.globalCompositeOperation = 'soft-light'; c.globalAlpha = P.grain;
+  c.imageSmoothingEnabled = true; c.drawImage(grainCv, 0, 0, W, H);
+  c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -243,12 +301,23 @@ function pick(weights) {
   return weights.length - 1;
 }
 const LAYER_W = LAYERS.map(L => L.share);
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(TAU * Math.random());
 function spawn(i, anywhere) {
-  const li = (lay[i] = pick(LAYER_W)), L = LAYERS[li], V = layerView(L);
   const base = wind.P.base, dX = wind.dirX;
+  // While a surge is shaking the trees upwind, much of what comes loose arrives together:
+  // in at the upwind edge, around the set's branch (its height, and the plane nearest its
+  // depth), so the surge arrives as a streamer. Only where petals enter is bunched; the
+  // air itself stays divergence-free.
+  const ribbon = !anywhere && wind.ribbon > 0.2 && Math.random() < wind.ribbon;
+  const li = (lay[i] = ribbon ? clamp(Math.round((wind.source.z + 1) * (LAYERS.length - 1) / 2), 0, LAYERS.length - 1) : pick(LAYER_W));
+  const L = LAYERS[li], V = layerView(L);
   let x, y;
   if (anywhere) { x = rand(V.x0, V.x1); y = rand(V.y0, V.y1); }
-  else {
+  else if (ribbon) {
+    const y0 = V.y0 + 2, vh = V.y1 - 2 - y0;   // the visible part of the layer
+    x = dX >= 0 ? V.x0 + rand(0, 0.8) : V.x1 - rand(0, 0.8);
+    y = clamp(y0 + wind.source.y * vh + gauss() * wind.source.spread * vh, V.y0 + 0.5, V.y1 - 0.5);
+  } else {
     // In through the upwind side or the top, where the air flows in, and as often as it
     // flows in: a spot where it comes in slowly gets fewer, so nothing piles into streaks.
     const side = Math.abs(dX) * base * 0.8 * (V.y1 - V.y0), top = 0.75 * (V.x1 - V.x0);
@@ -265,25 +334,31 @@ function spawn(i, anywhere) {
   px[i] = x; py[i] = y;
   const w0 = windAt2(li, x, y);
   vx[i] = w0[0]; vy[i] = w0[1] - 0.5;
-  col[i] = pick(COLOR_WEIGHTS); shp[i] = (Math.random() * SHAPES) | 0;
-  const leaf = col[i] === 3;
+  col[i] = RP.Sakura.pickTint(); shp[i] = pick(VARIANT_W);
   rot[i] = rand(0, TAU); spin[i] = rand(-1.5, 1.5); flip[i] = rand(0, TAU);
-  flipR[i] = rand(1.4, 4.2) * (Math.random() < 0.5 ? -1 : 1) * (leaf ? 0.7 : 1);
+  flipR[i] = rand(1.4, 4.2) * (Math.random() < 0.5 ? -1 : 1);
   ph[i] = rand(0, TAU); phF[i] = rand(1.6, 2.8); glide[i] = rand(0.35, 0.8);
   // heavier things lag the wind and carry on after it drops
   const weight = Math.random();
   resp[i] = 2.6 + 3.4 * (1 - weight);
-  fall[i] = rand(0.5, 0.85) * (leaf ? 1.15 : 1);
-  size[i] = 1 + 0.6 * (Math.random() * 4 / 3 - 2 / 3);
-  alpha[i] = 0.95 * (1 - L.fade) * (0.75 + 0.25 * Math.random());
+  fall[i] = rand(0.5, 0.85);
+  // 0.7x to 1.4x, even in log: as many small petals as large
+  size[i] = 0.7 * Math.pow(2, Math.random());
+  // printed nearly opaque; distance is carried by the haze baked into the far sprites
+  alpha[i] = L.alpha * rand(0.92, 1);
   air[i] = 0;
-  curlRest[i] = rand(0.3, 0.8); curl[i] = curlRest[i];
+  curlRest[i] = rand(0.02, 0.45); curl[i] = curlRest[i];
   alive[i] = 1; live++;
 }
 
 function updateParticles(dt) {
   target = Math.min(MAXN, Math.round(BASE * density * (0.25 + 1.75 * Math.pow(wind.I, 1.3))));
-  let budget = first ? target : Math.ceil(Math.max(0, target - live) * Math.min(1, dt * 1.5)) + 2;
+  // The breath gates the refill: in a lull (shed ~0.2) slots left empty barely refill and
+  // the air thins and clears; in a set (shed up to ~1.6) they pour back in. Squared, because
+  // petals take ~10 s to cross: a gentler gate refills as fast as they leave and hides the lull.
+  const shed = wind.shed, gate = shed * shed;
+  let budget = first ? target
+    : Math.floor(Math.max(0, target - live) * Math.min(1, dt * 2 * gate) + Math.random());
   for (let i = 0; i < MAXN && budget > 0 && live < target; i++) if (!alive[i]) { spawn(i, first); budget--; }
   first = false;
   const views = LAYERS.map(layerView);
@@ -311,13 +386,15 @@ function updateParticles(dt) {
     flip[i] += flipR[i] * (0.5 + sp * 0.08 + Math.min(a, 6) * 0.3) * dt;
     if (py[i] < V.y0 || px[i] < V.x0 - 1 || px[i] > V.x1 + 1 || py[i] > V.y1 + 3) {
       alive[i] = 0; live--;
-      if (live < target) spawn(i, false);
+      // replaced at once only as often as petals are coming loose; otherwise the slot
+      // waits for the budgeted refill above
+      if (live < target && Math.random() < gate) spawn(i, false);
     }
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Wind lines: a few traced paths through the air                      */
+/* Wind lines: a few traced paths, drawn as fine sumi-ink strokes      */
 /* ------------------------------------------------------------------ */
 const TRAIL_LEN = 40, TRAIL_DT = 1 / 40;
 const trails = [];
@@ -347,9 +424,10 @@ function drawTrails(c) {
     const env = Math.sin(Math.PI * clamp(s.age / s.life, 0, 1));
     let prev = stage.toScreen(s.pts[0][0], s.pts[0][1]);
     for (let i = 1; i < n; i++) {
-      const p = stage.toScreen(s.pts[i][0], s.pts[i][1]), f = i / n;
+      // a brush stroke: lands thin, swells a little, lifts off thin, ink drying toward the tail
+      const p = stage.toScreen(s.pts[i][0], s.pts[i][1]), f = i / n, b = Math.sin(Math.PI * f);
       c.beginPath(); c.moveTo(prev[0], prev[1]); c.lineTo(p[0], p[1]);
-      c.strokeStyle = rgb(P.trail, 0.5 * env * f); c.lineWidth = 0.6 + 1.4 * f;
+      c.strokeStyle = rgb(P.ink, P.inkA * env * (0.25 + 0.75 * f) * (0.5 + 0.5 * b)); c.lineWidth = 0.3 + 0.9 * b;
       c.stroke();
       prev = p;
     }
@@ -360,10 +438,10 @@ function drawTrails(c) {
 /* Frame                                                               */
 /* ------------------------------------------------------------------ */
 let gridTurn = 0, rebuildT = 0;
-stage.onResize(() => { wind.W = stage.halfW; if (stage.pal.c0) buildSprites(); });
+stage.onResize(() => { wind.W = stage.halfW; grainCv = null; if (stage.pal.ground) { buildSprites(); buildGround(); } });
 stage.onScene(key => {
-  document.documentElement.dataset.theme = key === 'dark' ? 'dark' : 'light';
-  buildSprites();
+  document.documentElement.dataset.theme = key === 'sumi' ? 'dark' : 'light';
+  buildSprites(); buildGround();
 });
 
 function update(dt) {
@@ -382,7 +460,7 @@ function drawLayer(c, li) {
     const sx = cx + px[i] * u, sy = cy - (py[i] - Hc) * u;
     // turning over as it falls: narrow edge-on (mirrored past it), never quite gone
     const turn = Math.cos(flip[i]);
-    const fx = (turn < 0 ? Math.min(turn, -0.14) : Math.max(turn, 0.14)) * size[i], fy = size[i];
+    const fx = (turn < 0 ? Math.min(turn, -0.2) : Math.max(turn, 0.2)) * size[i], fy = size[i];
     const cr = Math.cos(rot[i]), sr = Math.sin(rot[i]);
     c.globalAlpha = alpha[i];
     const ox = fx / RP.Stage2D.OVER, oy = fy / RP.Stage2D.OVER;
@@ -393,16 +471,13 @@ function drawLayer(c, li) {
 }
 
 function draw(c, dt) {
-  const P = stage.pal, W = stage.canvas.width, H = stage.canvas.height;
+  const W = stage.canvas.width, H = stage.canvas.height;
   if (!sprites.length) return;
-  if (stage.easing > 0 && (rebuildT += dt) > 0.3) { rebuildT = 0; buildSprites(); }
-  // the ground: the wash strongest at the top, easing into the plain ground
+  // while a scene change eases, re-bake now and then (the grain itself is kept)
+  if (stage.easing > 0 && (rebuildT += dt) > 0.3) { rebuildT = 0; buildSprites(); buildGround(); }
   c.setTransform(1, 0, 0, 1, 0, 0);
-  const g = c.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, rgb(mix(P.ground, P.wash, P.washStrength)));
-  g.addColorStop(0.75, rgb(mix(P.ground, P.wash, P.washStrength * 0.45)));
-  g.addColorStop(1, rgb(mix(P.ground, P.wash, P.washStrength * 0.3)));
-  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  if (groundCv.width !== W || groundCv.height !== H) buildGround();
+  c.drawImage(groundCv, 0, 0);
   for (let li = 0; li < LAYERS.length; li++) drawLayer(c, li);
   drawTrails(c);
 }
@@ -417,7 +492,7 @@ const panel = new RP.Panel({
   onLines: on => { showLines = on; },
   hint: 'Drag across the screen to blow. Tap for a whirl. Keys 1–6 pick a wind.',
 });
-stage.applyScene(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', true);
+stage.applyScene('hanagumori', true);
 for (let i = 0; i < 3; i++) sampleGrid(i);
 /* For tools/flow.js: how clumped the petals are, how alike neighbouring layers move,
    and whether the wind is divergence-free. */

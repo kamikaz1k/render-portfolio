@@ -26,6 +26,16 @@
       this.advX = 0; this.advZ = 0; this.evoT = 0;
       this.drift = false; this.driftT = rand(0, 100);
       this.gusts = []; this.vortices = []; this.blobs = [];
+      // The breath (see step): the air comes in sets, lull → swell → gust → linger.
+      //   breath  multiplies the steady wind (low in a lull, high as a set passes)
+      //   shed    how fast petals come loose upwind, 0..~1.6 (renders scale their spawn rate by it)
+      //   ribbon  0..1, how much of what comes loose arrives as one streamer from source
+      //   source  { y: 0..1 of the box height, z: -1..1 of its depth, spread: 0..1 }
+      //   pressure  0..1, how hard the current set is blowing (for looks: streaks, sway)
+      this.br = { phase: 'lull', t: 0, dur: rand(1.5, 3), left: 0, next: 0, amp: 1 };
+      this.breath = 1; this.breathT = 1; this.shed = 1; this.shedT = 1; this.shedKick = 0;
+      this.ribbon = 0; this.pressure = 0;
+      this.source = { y: 0.6, z: 0, spread: 0.18 };
       this.P = {};
       // GPU uniforms only when Three.js is on the page; 2D renders use windAt directly
       const v4 = n => Array.from({ length: n }, () => new THREE.Vector4());
@@ -69,13 +79,14 @@
       const rad = this.dir * Math.PI / 180;
       this.dirX = Math.cos(rad); this.dirZ = -Math.sin(rad);
       this.updateParams(this.I);
+      this.breathe(dt);
       const P = this.P;
+      P.base *= this.breath;
 
       this.advX += this.dirX * P.base * 0.8 * dt * P.freq;
       this.advZ += this.dirZ * P.base * 0.8 * dt * P.freq;
       this.evoT += P.evo * dt;
 
-      if (Math.random() < P.gustRate * dt && this.gusts.length < MAX_G - 1) this.spawnGust();
       if (Math.random() < P.vortRate * dt && this.vortices.length < MAX_V - 4) {
         this.spawnVortex(rand(-this.W * 0.7, this.W * 0.7) - this.dirX * 6, rand(1.2, 7), rand(-9, 5));
       }
@@ -99,12 +110,60 @@
       this.pack();
     }
 
-    spawnGust() {
+    /* The breath. Real wind doesn't gust at random: it lulls, gathers, lets go in a set
+       of two or three surges, and lingers in eddies before the next. The lull is the
+       point (ma, 間): the air clears and petals hang, so the set that follows reads.
+       Petals come loose as each surge shakes the trees upwind, so they arrive with it
+       as a streamer, not as an even scatter. Intensity shortens the lulls and
+       deepens the sets; below a breeze there are no sets, only a slow breathing. */
+    breathe(dt) {
+      const b = this.br, I = this.I;
+      const sets = smooth(0.16, 0.34, I);           // 0: just breathing, 1: full sets
+      b.t += dt;
+      if (b.phase === 'lull' && b.t > b.dur) {
+        b.phase = 'swell'; b.t = 0; b.dur = rand(1.4, 2.6) * (1.2 - 0.5 * I);
+        // a new set comes off a different branch
+        this.source.y = rand(0.35, 0.92); this.source.z = rand(-0.8, 0.6);
+        this.source.spread = rand(0.08, 0.2);
+      } else if (b.phase === 'swell' && b.t > b.dur) {
+        b.phase = 'set'; b.t = 0;
+        b.left = sets > 0.5 ? 1 + Math.floor(rand(0, 1.6 + 1.6 * I)) : 0;
+        b.next = 0; b.amp = rand(1.0, 1.25);
+      } else if (b.phase === 'set') {
+        if (b.left > 0 && b.t >= b.next) {
+          if (this.gusts.length < MAX_G - 1) this.spawnGust(b.amp);
+          this.shedKick = 1;
+          b.left--; b.amp *= rand(0.62, 0.85); b.next = b.t + rand(0.5, 1.3);
+        }
+        if (b.left <= 0 && b.t > b.next) { b.phase = 'linger'; b.t = 0; b.dur = rand(2, 3.6); }
+      } else if (b.phase === 'linger' && b.t > b.dur) {
+        b.phase = 'lull'; b.t = 0; b.dur = rand(2.2, 5.5) * (1.25 - 0.85 * I) + 0.6;
+      }
+      const ph = b.phase, u = Math.min(1, b.t / (b.dur || 1));
+      // steady-wind multiplier: dips in the lull (more as the wind is stronger), gathers, surges
+      const depth = 0.12 + 0.3 * sets;
+      this.breathT = ph === 'lull' ? 1 - depth
+        : ph === 'swell' ? 1 - depth + (depth + 0.12 * sets) * u * u
+        : ph === 'set' ? 1 + 0.28 * sets
+        : 1 + 0.1 * sets * (1 - u);
+      this.breath += (this.breathT - this.breath) * (1 - Math.exp(-dt / (ph === 'set' ? 0.5 : 1.2)));
+      // shedding: sparse in the lull, a burst with each surge, easing off as it lingers
+      this.shedKick *= Math.exp(-dt / 0.9);
+      const s = (ph === 'lull' ? 0.22 : ph === 'swell' ? 0.35 + 0.25 * u : ph === 'set' ? 0.8 : 0.7 - 0.35 * u) + 1.1 * this.shedKick;
+      this.shedT = 1 + (s - 1) * sets;
+      this.shed += (this.shedT - this.shed) * (1 - Math.exp(-dt / 0.35));
+      this.ribbon = sets * Math.min(1, this.shedKick * 1.4);
+      let pr = 0;
+      for (const g of this.gusts) pr = Math.max(pr, g.env * g.amp / (this.P.gustAmp || 1));
+      this.pressure += (Math.min(1, pr) - this.pressure) * (1 - Math.exp(-dt / 0.4));
+    }
+
+    spawnGust(k = 1) {
       const P = this.P, dX = this.dirX, dZ = this.dirZ;
       const sMax = this.W * Math.abs(dX) + this.Zext * Math.abs(dZ) + 3;
       const g = {
         front: -sMax - 3, end: 0, speed: P.base * 1.3 + rand(2.5, 4.5),
-        amp: P.gustAmp * rand(0.6, 1.3), width: rand(4, 10), ph: rand(0, 6.28), env: 0, age: 0,
+        amp: P.gustAmp * k * rand(0.85, 1.15), width: rand(4, 10), ph: rand(0, 6.28), env: 0, age: 0,
       };
       g.end = sMax + g.width * 3;
       this.gusts.push(g);

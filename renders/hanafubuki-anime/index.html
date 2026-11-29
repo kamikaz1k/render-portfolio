@@ -11,15 +11,21 @@
 <link rel="stylesheet" href="../../shared/panel.css">
 </head>
 <body>
-<div class="rp-stage" id="stage" aria-label="Anime-style cherry blossom petals blowing across a painted sky. Drag to blow wind, tap to make a whirl."></div>
+<div class="rp-stage" id="stage" aria-label="Cherry blossom petals blowing past a backlit branch in a painted late-afternoon sky. Drag to blow wind, tap to make a whirl."></div>
 
 <script src="../../shared/noise.js"></script>
 <script src="../../shared/wind.js"></script>
 <script src="../../shared/stage2d.js"></script>
 <script src="../../shared/petal2d.js"></script>
 <script src="../../shared/panel.js"></script>
+<script src="../../shared/sakura.js"></script>
 <script>
-/* The wind per layer is the shared RP.Wind's state applied in 2D and kept
+/* A painted anime background at a low sun: a graded sky with layered, warm-edged
+   clouds, a dark branch backlit by the sun, and near-white petals lit from behind
+   (cel shadow away from the light, a warm rim facing it, a translucent glow when
+   a face turns to us). The branch sheds in sets, following RP.Wind's breath.
+
+   The wind per layer is the shared RP.Wind's state applied in 2D and kept
    divergence-free, so petals neither bunch nor thin as if moving in depth: one
    stream function read at each layer's depth (neighbouring layers move alike),
    gusts as surges that vary with height, each eddy in one layer. */
@@ -28,6 +34,7 @@
 const { noise3 } = RP;
 const { rand, clamp, smooth } = RP.util;
 const { rgb, mix } = RP.Stage2D;
+const SK = RP.Sakura;
 const TAU = Math.PI * 2;
 const CURLS = RP.curlPetal.CURLS;
 
@@ -41,10 +48,10 @@ const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* Multiplane layers, back to front. s = parallax scale, z = slice of the wind field. */
 const LAYERS = [
-  { s: 0.40, z: -9, share: 0.36, haze: 0.62, blur: 0,   alpha: 0.85, line: false },
-  { s: 0.66, z: -4, share: 0.30, haze: 0.32, blur: 0,   alpha: 0.95, line: false },
-  { s: 1.00, z: 0.5, share: 0.28, haze: 0.0, blur: 0,   alpha: 1.0,  line: true  },
-  { s: 2.40, z: 5,  share: 0.06, haze: 0.0, blur: 5.5, alpha: 0.9,  line: false },
+  { s: 0.40, z: -9, share: 0.36, haze: 0.55, blur: 0,   alpha: 0.85 },
+  { s: 0.66, z: -4, share: 0.30, haze: 0.28, blur: 0,   alpha: 0.95 },
+  { s: 1.00, z: 0.5, share: 0.28, haze: 0.0, blur: 0,   alpha: 1.0  },
+  { s: 2.40, z: 5,  share: 0.06, haze: 0.0, blur: 5.5, alpha: 0.9  },
 ];
 const PETAL_LEN = 0.34;   // world units at s = 1
 const PSI_ALIGN = 0.75;   // 0: waves fixed in each layer's world, 1: fixed on screen
@@ -59,36 +66,51 @@ const PRESETS = [
   { name: 'Blizzard', I: 0.96 },
 ];
 
-/* Painted palettes. sunX/sunY are screen fractions. */
+/* Painted palettes, from RP.Sakura.INK where they fit. sunX/sunY are screen fractions
+   (the moon at night). Petals: amb multiplies the face (the scene's light), shade is the
+   cel shadow (multiplied), rim the lit edge, glow the translucent backlight (added),
+   trans how strongly it shows. */
+const I_ = SK.INK;
 const SCENES = {
-  day: {
-    label: 'Day',
-    skyTop: '#2b6fd0', skyMid: '#74b2ec', skyLow: '#dff1fa',
-    sun: '#fffbe6', sunX: 0.8, sunY: 0.12, sunR: 0.09, rays: 0.16,
-    cloudLit: '#ffffff', cloudShade: '#a8c1e6', cloudRim: '#fffef6', cloudCover: 0.5,
-    pale: '#fff6f8', pink: '#f9b6ca', deep: '#e57d9e', ink: '#c65a80', back: '#ffe3ec',
-    bark: '#3f2a33', barkHi: '#6e4b53', bloom: '#f7aac2', bloomPale: '#fff1f5',
-    streak: '#ffffff', glint: '#ffffff', stars: 0, night: 0,
+  gogo: {
+    label: '午後 Gogo',
+    skyTop: '#123a86', skyMid: '#3f78c0', skyLow: '#9fbad6', skyHaze: '#f0d6b4',
+    sunGlow: '#ffcf8f', sun: '#fff8ea', sunX: 0.22, sunY: 0.36, sunR: 0.034, bloom: 1,
+    cloudLit: '#f8e2c4', cloudRim: '#fff4da', cloudShade: '#8890c0', cloudDeep: '#59629c', cloudCover: 0.55,
+    amb: '#fbf4ee', shade: '#d3c8de', rim: '#ffc983', glow: '#ff9850', trans: 0.3,
+    bark: '#2b1c1a', barkMid: '#4b3029', barkRim: '#f2b071',
+    streak: '#ffe6c0', glint: '#fff2d6', stars: 0, night: 0, vig: '#0c1f4d',
   },
-  dusk: {
-    label: 'Dusk',
-    skyTop: '#28306e', skyMid: '#c86a9b', skyLow: '#ffb46a',
-    sun: '#ffdca0', sunX: 0.7, sunY: 0.66, sunR: 0.14, rays: 0.22,
-    cloudLit: '#ffcf9e', cloudShade: '#7c4f86', cloudRim: '#fff1c6', cloudCover: 0.56,
-    pale: '#ffeadf', pink: '#f59fae', deep: '#cc607f', ink: '#9c3f63', back: '#ffd3c6',
-    bark: '#22161f', barkHi: '#4c2c3a', bloom: '#ea8fa8', bloomPale: '#ffe0d6',
-    streak: '#fff0dc', glint: '#fff3d0', stars: 0.15, night: 0,
+  yuyake: {
+    label: '夕焼け Yūyake',
+    skyTop: '#232a66', skyMid: '#8a5e8a', skyLow: I_.shinonome, skyHaze: '#f7bd6a',
+    sunGlow: '#ffa24e', sun: '#fff1c8', sunX: 0.3, sunY: 0.7, sunR: 0.045, bloom: 1.15,
+    cloudLit: '#f39a68', cloudRim: '#ffd27e', cloudShade: '#5d4882', cloudDeep: '#392d63', cloudCover: 0.6,
+    amb: '#ffece0', shade: '#cfb2c0', rim: '#ffa850', glow: '#ff7a36', trans: 0.36,
+    bark: '#21141a', barkMid: '#3d2228', barkRim: '#ff9450',
+    streak: '#ffd0a0', glint: '#ffe4b4', stars: 0.08, night: 0, vig: '#170f3a',
   },
-  night: {
-    label: 'Night',
-    skyTop: '#050a1e', skyMid: '#112250', skyLow: '#2e4c8c',
-    sun: '#f1f0ff', sunX: 0.8, sunY: 0.17, sunR: 0.045, rays: 0.05,
-    cloudLit: '#6273b0', cloudShade: '#18224a', cloudRim: '#d4dcff', cloudCover: 0.44,
-    pale: '#f7ecff', pink: '#e0a8cf', deep: '#a8689c', ink: '#6c3f6f', back: '#e6d8f5',
-    bark: '#080a18', barkHi: '#1f2340', bloom: '#d699c4', bloomPale: '#f6e9ff',
-    streak: '#cdd8ff', glint: '#e6ecff', stars: 1, night: 1,
+  yoru: {
+    label: '夜 Yoru',
+    skyTop: '#050920', skyMid: I_.tetsukon, skyLow: I_.kon, skyHaze: '#34487c',
+    sunGlow: '#8098d8', sun: '#f4f2ff', sunX: 0.78, sunY: 0.2, sunR: 0.03, bloom: 0.5,
+    cloudLit: '#4b5a92', cloudRim: '#c4d0ff', cloudShade: '#1a2248', cloudDeep: '#0e1430', cloudCover: 0.42,
+    amb: '#ccd5ef', shade: '#8a91bd', rim: '#dce6ff', glow: '#7f9fff', trans: 0.14,
+    bark: '#0b0b15', barkMid: '#1a1b2c', barkRim: '#8a9bd6',
+    streak: '#c6d2ff', glint: '#e6ecff', stars: 1, night: 1, vig: '#000412',
   },
 };
+
+/* Petal kinds: RP.Sakura's tints in their proportions, spread over the three outlines. */
+const KINDS = [
+  { t: 0, v: 1, w: 0.24 }, { t: 0, v: 0, w: 0.14 }, { t: 0, v: 2, w: 0.08 },
+  { t: 1, v: 1, w: 0.18 }, { t: 1, v: 2, w: 0.12 }, { t: 2, v: 1, w: 0.17 }, { t: 3, v: 0, w: 0.07 },
+];
+function pickKind() { let r = Math.random(); for (let i = 0; i < KINDS.length; i++) { r -= KINDS[i].w; if (r <= 0) return i; } return 0; }
+// Light directions baked into the near sprites, in petal units (tip at -y), all from the -x
+// side: from the tip side, square on, from the base side. A sprite is mirrored at draw time
+// when the sun is on its +x side, so these cover six directions.
+const BINS = [[-0.866, -0.5], [-1, 0], [-0.866, 0.5]];
 
 /* ------------------------------------------------------------------ */
 /* Setup                                                               */
@@ -97,6 +119,7 @@ const startI = REDUCED ? PRESETS[1].I : PRESETS[2].I;
 const wind = new RP.Wind({ W: 10, H: 11, Zext: 9, I: startI });
 const stage = new RP.Stage2D({ container: document.getElementById('stage'), scenes: SCENES, wind });
 wind.W = stage.halfW;
+
 
 /* ------------------------------------------------------------------ */
 /* Wind grids: one per layer, sampled across that layer's view          */
@@ -180,197 +203,310 @@ function windAt2(li, x, y) {
   return W2;
 }
 
+
 /* ------------------------------------------------------------------ */
-/* Petal sprites: cel-shaded, per layer, per tint, front and back       */
+/* Lit petal painting, shared by the drifting petals and the blossoms   */
 /* ------------------------------------------------------------------ */
-// one petal, base at (0, 0.5), notched tip at (0, -0.5), unit length
-function petalPath(c) {
-  c.beginPath();
-  c.moveTo(0, 0.5);
-  c.bezierCurveTo(0.42, 0.36, 0.40, -0.26, 0.17, -0.5);
-  c.lineTo(0, -0.39);
-  c.lineTo(-0.17, -0.5);
-  c.bezierCurveTo(-0.40, -0.26, -0.42, 0.36, 0, 0.5);
-  c.closePath();
-}
-const TINTS = [0, 0.5, 1];   // white-ish, pink, deep
-let sprites = [];            // sprites[layer][tint][face][curl] = { cv, w, h }
-function buildSprites() {
-  const P = stage.pal, dpr = stage.dpr * RP.Stage2D.OVER;   // drawn larger, shrunk when placed (smoother edges)
-  const haze = mix(P.skyLow, P.skyMid, 0.35);
-  // sprites[layer][tint][face][curl]: each side drawn flat through fully curled
-  sprites = LAYERS.map(L => TINTS.map(t => [0, 1].map(face => CURLS.map(k => {
-    const len = PETAL_LEN * L.s * stage.unit * dpr;
-    const pad = Math.ceil(L.blur * dpr * 2.2 + 2);
-    const w = Math.ceil(len * 0.95) + pad * 2, h = Math.ceil(len) + pad * 2;
-    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-    const c = cv.getContext('2d');
-    if (L.blur) c.filter = `blur(${(L.blur * dpr).toFixed(1)}px)`;
-    c.translate(w / 2, h / 2); c.scale(len, len);
-    const hz = L.haze;
-    const pale = mix(P.pale, haze, hz), pink = mix(mix(P.pale, P.pink, 0.35 + 0.65 * t), haze, hz);
-    const deep = mix(mix(P.pink, P.deep, t), haze, hz), back = mix(P.back, haze, hz);
-    const ink = rgb(mix(P.ink, haze, hz), 0.55);
-    // front: pale tip to pink base, hard-edged shadow down one side, a lit rim
-    const paintFront = (c, path) => {
-      path();
-      const gr = c.createLinearGradient(0, -0.5, 0, 0.5);
-      gr.addColorStop(0, rgb(pale)); gr.addColorStop(0.45, rgb(pink)); gr.addColorStop(1, rgb(deep));
-      c.fillStyle = gr; c.fill();
-      c.save(); path(); c.clip();
-      c.beginPath();
-      c.moveTo(0.05, 0.55); c.bezierCurveTo(0.18, 0.2, 0.2, -0.2, 0.08, -0.6); c.lineTo(0.6, -0.6); c.lineTo(0.6, 0.6); c.closePath();
-      c.fillStyle = rgb(deep, 0.42); c.fill();
-      c.beginPath(); c.ellipse(-0.14, -0.12, 0.07, 0.24, 0.12, 0, TAU);
-      c.fillStyle = rgb(pale, 0.7); c.fill();
-      c.restore();
-      if (L.line) { path(); c.lineWidth = 1.1 * dpr / len; c.strokeStyle = ink; c.stroke(); }
-    };
-    // back: paler and flatter, a soft crease
-    const paintBack = (c, path) => {
-      path();
-      const gr = c.createLinearGradient(0, -0.5, 0, 0.5);
-      gr.addColorStop(0, rgb(pale)); gr.addColorStop(1, rgb(mix(back, pink, 0.4)));
-      c.fillStyle = gr; c.fill();
-      c.beginPath(); c.moveTo(0, 0.45); c.quadraticCurveTo(0.03, 0, 0, -0.36);
-      c.lineWidth = 1.2 * dpr / len; c.strokeStyle = rgb(pink, 0.6); c.stroke();
-      if (L.line) { path(); c.lineWidth = 1.0 * dpr / len; c.strokeStyle = ink; c.stroke(); }
-    };
-    const hollow = mix(deep, [60, 10, 40], 0.5).map(v => v | 0).join(',');
-    // the side facing us is the body; the folded tip shows the other side
-    if (face === 0) RP.curlPetal(c, petalPath, k, -0.5, 0.5, paintFront, paintBack, { hollow });
-    else RP.curlPetal(c, petalPath, k, -0.5, 0.5, paintBack, paintFront, { hollow });
-    return { cv, w, h };
-  }))));
+// One side of a petal in RP.Sakura's unit box, lit from (lx, ly), a unit vector toward the
+// light in petal units. The near-white face and base blush come from RP.Sakura.paintFace;
+// on top: the scene's light (multiplied), a crisp cel shadow on the side away from the light
+// with the terminator bowed like a cupped petal, a warm rim on the edge facing it.
+function painter(P, t, lx, ly, o) {
+  return (c, path) => {
+    SK.paintFace(c, path, t, { veins: !!o.veins && !o.back, light: o.back ? 0.3 : 0, fleck: o.back ? 0.35 : 1 });
+    c.save(); path(); c.clip();
+    c.globalCompositeOperation = 'multiply';
+    c.fillStyle = rgb(P.amb); c.fillRect(-3, -3, 6, 6);
+    c.save(); c.rotate(Math.atan2(-ly, -lx));                // +x now points away from the light
+    c.beginPath(); c.moveTo(0.2, -3); c.quadraticCurveTo(-0.14, 0, 0.2, 3); c.lineTo(4, 3); c.lineTo(4, -3); c.closePath();
+    c.fillStyle = rgb(P.shade); c.fill();
+    c.restore();
+    c.globalCompositeOperation = 'source-over';
+    const g = c.createLinearGradient(lx * 0.75, ly * 0.75, -lx * 0.15, -ly * 0.15);
+    g.addColorStop(0, rgb(P.rim, o.rim)); g.addColorStop(1, rgb(P.rim, 0));
+    path(); c.strokeStyle = g; c.lineWidth = o.rimW || 0.22; c.stroke();
+    if (o.haze > 0) { c.fillStyle = rgb(o.hazeCol, o.haze); c.fillRect(-3, -3, 6, 6); }
+    c.restore();
+  };
 }
 
 /* ------------------------------------------------------------------ */
-/* Painted sky: gradient, sun or moon, stars, cel-shaded cumulus        */
+/* Petal sprites: per layer, kind, side, curl and light direction       */
+/* ------------------------------------------------------------------ */
+// look = { sp, glow, nb }: sp[layer][kind][face][curl][bin], glow[layer][variant][face][curl]
+// (a soft warm silhouette added on top when the sun is behind a petal), nb[layer] bins.
+let look = null, lookPrev = null, petalFade = 1, job = null;
+// A generator, so a scene change can build it a few milliseconds per frame (it is ~450 canvases).
+function* spriteJob(P) {
+  const dpr = stage.dpr, air = mix(P.skyLow, P.skyHaze, 0.35);
+  const hollow = mix(P.shade, [40, 30, 70], 0.55).map(v => v | 0).join(',');
+  const out = { sp: [], glow: [], nb: [] };
+  for (let li = 0; li < LAYERS.length; li++) {
+    const L = LAYERS[li];
+    const over = L.blur ? 1 : RP.Stage2D.OVER;             // a blurred layer gains nothing from oversampling
+    const len = PETAL_LEN * L.s * stage.unit * dpr * over;
+    const pad = Math.ceil(L.blur * dpr * over * 2.2 + len * 0.1 + 2);
+    const w = Math.ceil(len * 0.95) + pad * 2, h = Math.ceil(len) + pad * 2;
+    const make = (v, k, front, back, blur) => {
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      const c = cv.getContext('2d');
+      if (blur) c.filter = `blur(${blur.toFixed(1)}px)`;
+      c.translate(w / 2, h / 2); c.scale(len / 1.8, len / 1.8);
+      RP.curlPetal(c, cc => SK.petalPath(cc, v), k, -0.9, 0.9, front, back, { hollow });
+      return { cv, w, h, o: over };
+    };
+    const bins = li === 2 ? BINS : [BINS[1]];   // the near layer is blurred: one light is enough
+    out.nb[li] = bins.length;
+    const o = { veins: li >= 2, haze: L.haze, hazeCol: air, rim: li >= 2 ? 0.9 : 0.6, rimW: li >= 2 ? 0.22 : 0.3 };
+    const ob = Object.assign({}, o, { back: true });
+    out.sp[li] = [];
+    for (const K of KINDS) {
+      const byFace = [];
+      for (let face = 0; face < 2; face++) {
+        const byCurl = [];
+        for (const k of CURLS) {
+          const byBin = [];
+          for (const [lx, ly] of bins) {
+            const f = painter(P, K.t, lx, ly, o), b = painter(P, K.t, lx, ly, ob);
+            byBin.push(face === 0 ? make(K.v, k, f, b, L.blur * dpr) : make(K.v, k, b, f, L.blur * dpr));
+            yield;
+          }
+          byCurl.push(byBin);
+        }
+        byFace.push(byCurl);
+      }
+      out.sp[li].push(byFace);
+    }
+    // backlight: brightest toward the thin tip, a little past the outline (it bleeds into the air)
+    const glowFill = (c, path) => {
+      path();
+      const g = c.createLinearGradient(0, -0.9, 0, 0.9);
+      g.addColorStop(0, rgb(P.glow)); g.addColorStop(1, rgb(P.glow, 0.4));
+      c.fillStyle = g; c.fill();
+    };
+    out.glow[li] = [];
+    for (let v = 0; v < 3; v++) {
+      const byFace = [];
+      for (let face = 0; face < 2; face++) {
+        const byCurl = [];
+        for (const k of CURLS) { byCurl.push(make(v, k, glowFill, glowFill, L.blur * dpr + len * 0.05)); yield; }
+        byFace.push(byCurl);
+      }
+      out.glow[li].push(byFace);
+    }
+  }
+  return out;
+}
+const finish = g => { let r; while (!(r = g.next()).done); return r.value; };
+function buildSprites(P) { return finish(spriteJob(P)); }
+// A scene change builds its clouds and sprites a little per frame (the GPU work behind them
+// lands at the next frame, so a cloud, which yields true, ends the frame's share), then swaps
+// everything in at once and crossfades.
+function* sceneJob(P) { const cl = yield* cloudJob(P); const lk = yield* spriteJob(P); return [cl, lk]; }
+function runJob(ms) {
+  if (!job) return;
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    const r = job.next();
+    if (r.done) {
+      const P = job.P;
+      branchPrev = branchCv; skyPrev = skyCv; cloudPrev = cloudCv; lookPrev = look;
+      [cloudCv, look] = r.value;
+      branchCv = buildBranch(P); skyCv = buildSky(P); bloomCv = buildBloom(P);
+      skyFade = 0; petalFade = 0; job = null; return;
+    }
+    if (r.value) return;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Painted sky: graded, with a warm wash toward the sun, stars, moon    */
 /* ------------------------------------------------------------------ */
 let skyCv = null, skyPrev = null, skyFade = 1;      // crossfade on scene change
 let cloudCv = null, cloudPrev = null, cloudX = 0;
-function buildSky() {
-  const P = stage.pal, w = stage.w, h = stage.h;
+let bloomCv = null;
+function buildSky(P) {
+  const w = stage.w, h = stage.h;
   const cv = document.createElement('canvas');
   const sc = Math.min(1, 900 / Math.max(w, h));
-  cv.width = Math.ceil(w * sc); cv.height = Math.ceil(h * sc);
-  const c = cv.getContext('2d');
-  const g = c.createLinearGradient(0, 0, 0, cv.height);
-  g.addColorStop(0, rgb(P.skyTop)); g.addColorStop(0.55, rgb(P.skyMid)); g.addColorStop(1, rgb(P.skyLow));
-  c.fillStyle = g; c.fillRect(0, 0, cv.width, cv.height);
+  const W = (cv.width = Math.ceil(w * sc)), H = (cv.height = Math.ceil(h * sc));
+  const c = cv.getContext('2d', { willReadFrequently: true });   // read back once, for the dither
+  // deep at the zenith, softer through the middle, a warm haze at the horizon
+  const g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, rgb(P.skyTop)); g.addColorStop(0.45, rgb(P.skyMid));
+  g.addColorStop(0.8, rgb(P.skyLow)); g.addColorStop(1, rgb(P.skyHaze));
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  const sx = P.sunX * W, sy = P.sunY * H;
+  // the side away from the sun stays deeper; the sky brightens and warms toward it
+  const gx = c.createLinearGradient(sx, 0, sx > W / 2 ? 0 : W, 0);
+  gx.addColorStop(0, rgb(P.skyTop, 0)); gx.addColorStop(1, rgb(P.skyTop, 0.3));
+  c.fillStyle = gx; c.fillRect(0, 0, W, H);
+  c.save(); c.translate(sx, sy); c.scale(1.5, 1);
+  const wash = c.createRadialGradient(0, 0, 0, 0, 0, H * 0.85);
+  wash.addColorStop(0, rgb(P.sunGlow, 0.55)); wash.addColorStop(0.35, rgb(P.sunGlow, 0.2)); wash.addColorStop(1, rgb(P.sunGlow, 0));
+  c.fillStyle = wash; c.fillRect(-W * 2, -H * 2, W * 4, H * 4);
+  c.restore();
   if (P.stars > 0.01) {
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const n = Math.round(cv.width * cv.height / 900 * P.stars);
+    const n = Math.round(W * H / 700 * P.stars);
     for (let i = 0; i < n; i++) {
-      const x = rnd() * cv.width, y = rnd() * cv.height * 0.75, r = rnd() < 0.08 ? 1.3 : 0.6;
-      c.fillStyle = `rgba(255,255,255,${(0.25 + rnd() * 0.6) * (1 - y / cv.height) * P.stars})`;
+      const x = rnd() * W, y = rnd() * H * 0.8, big = rnd() < 0.06, r = big ? 1.4 : 0.7;
+      c.fillStyle = `rgba(${rnd() < 0.3 ? '255,236,214' : '228,236,255'},${(0.2 + rnd() * 0.6) * (1 - y / H) * P.stars})`;
       c.fillRect(x, y, r, r);
+      if (big) { c.fillStyle = `rgba(230,238,255,${0.08 * P.stars})`; c.beginPath(); c.arc(x + 0.7, y + 0.7, 3, 0, TAU); c.fill(); }
     }
   }
-  // sun / moon disc and halo
-  const sx = P.sunX * cv.width, sy = P.sunY * cv.height, sr = P.sunR * cv.height;
-  const halo = c.createRadialGradient(sx, sy, sr * 0.3, sx, sy, sr * 6);
-  halo.addColorStop(0, rgb(P.sun, 0.75)); halo.addColorStop(0.25, rgb(P.sun, 0.22)); halo.addColorStop(1, rgb(P.sun, 0));
-  c.fillStyle = halo; c.fillRect(0, 0, cv.width, cv.height);
-  c.beginPath(); c.arc(sx, sy, sr * (P.night ? 1 : 0.55), 0, TAU); c.fillStyle = rgb(P.sun); c.fill();
+  const sr = P.sunR * H;
+  if (P.night > 0.5) {
+    // moon: a pale disc with soft maria
+    const m = c.createRadialGradient(sx - sr * 0.3, sy - sr * 0.3, 0, sx, sy, sr);
+    m.addColorStop(0, '#fdfcff'); m.addColorStop(1, rgb(mix(P.sun, P.skyLow, 0.15)));
+    c.fillStyle = m; c.beginPath(); c.arc(sx, sy, sr, 0, TAU); c.fill();
+    c.fillStyle = rgb(P.skyLow, 0.12);
+    for (const [u, v, r] of [[-0.3, -0.1, 0.32], [0.25, 0.2, 0.26], [0.1, -0.35, 0.18]]) { c.beginPath(); c.arc(sx + u * sr, sy + v * sr, r * sr, 0, TAU); c.fill(); }
+  } else {
+    const d = c.createRadialGradient(sx, sy, 0, sx, sy, sr);
+    d.addColorStop(0, '#ffffff'); d.addColorStop(0.7, rgb(P.sun)); d.addColorStop(1, rgb(P.sun, 0));
+    c.fillStyle = d; c.beginPath(); c.arc(sx, sy, sr, 0, TAU); c.fill();
+  }
+  // a little noise so the long gradients don't band
+  const id = c.getImageData(0, 0, W, H), a = id.data;
+  for (let i = 0; i < a.length; i += 4) { const n = (Math.random() - 0.5) * 3; a[i] += n; a[i + 1] += n; a[i + 2] += n; }
+  c.putImageData(id, 0, 0);
   return cv;
 }
-function buildClouds() {
-  // A horizontally tiling strip of cumulus, built the way anime backgrounds paint
-  // them: each cloud is a mound of round puffs on a flat base. Shading is the
-  // silhouette minus the same puffs nudged toward the sun (hard-edged shadow on
-  // the far side), plus a thin bright rim on the sun side and a darker underside.
-  const P = stage.pal, w = stage.w, h = stage.h;
-  const W = Math.ceil(w * 1.5), H = Math.ceil(h);
+// the sun's bloom, added over the sky and the far petals, and again faintly over the branch
+function buildBloom(P) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const c = cv.getContext('2d'), g = c.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, rgb(P.sun, 0.95)); g.addColorStop(0.05, rgb(P.sun, 0.6)); g.addColorStop(0.14, rgb(P.sunGlow, 0.28));
+  g.addColorStop(0.4, rgb(P.sunGlow, 0.09)); g.addColorStop(1, rgb(P.sunGlow, 0));
+  c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+  return cv;
+}
+
+/* ------------------------------------------------------------------ */
+/* Clouds: layered banks, warm on the sun side, cool violet away from it */
+/* ------------------------------------------------------------------ */
+function buildClouds(P) { return finish(cloudJob(P)); }
+function* cloudJob(P) {
+  // A horizontally tiling strip. Each cloud is a mound of flattened puffs. Its shadow is
+  // the silhouette, its lit part the silhouette shifted toward the sun (softened), its
+  // rim the silhouette minus itself shifted away from the sun. Bases fade out, and
+  // lower (further) clouds sink into the horizon haze.
+  const w = stage.w, h = stage.h, W = Math.ceil(w * 1.5), H = Math.ceil(h);
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const c = cv.getContext('2d');
   let seed = 23;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const rr = (a, b) => a + (b - a) * rnd();
-  // direction toward the light, in screen space (y down)
-  let lu = P.sunX - 0.5, lv = P.sunY - 0.62; const ll = Math.hypot(lu, lv) || 1; lu /= ll; lv /= ll;
-  const k = h / 900;
+  const k = h / 900, haze = mix(P.skyHaze, P.skyLow, 0.4);
+  // toward the light: always the sun's side, up or down by where the cloud sits against it
+  const lightAt = y => { let u = (P.sunX - 0.5) * 1.6, v = (P.sunY - y / H) * 1.4; const l = Math.hypot(u, v) || 1; return [u / l, v / l]; };
 
-  function cloud(cx, base, cw, ch, alpha) {
+  function cloud(cx, base, cw, ch, depth, alpha) {
     const puffs = [];
-    const n = Math.round(16 + cw / (22 * k));
+    const n = Math.round(12 + cw / (24 * k));
     for (let i = 0; i < n; i++) {
-      const t = rr(-1, 1), env = Math.pow(1 - t * t, 0.7);
-      const r = (0.16 + 0.26 * rnd()) * ch * (0.4 + 0.6 * env);
-      const y = base - env * ch * rr(0.2, 0.78) - r * 0.1;
-      puffs.push([cx + t * cw / 2, y, r]);
-      // cauliflower: smaller lobes on the upper edge
-      if (rnd() < 0.55) { const a = -Math.PI / 2 + rr(-1.1, 1.1); puffs.push([cx + t * cw / 2 + Math.cos(a) * r * 0.85, y + Math.sin(a) * r * 0.85, r * rr(0.4, 0.62)]); }
+      const t = rr(-1, 1), env = Math.pow(1 - t * t, 0.8);
+      const r = ch * (0.16 + 0.22 * rnd()) * (0.45 + 0.55 * env);
+      puffs.push([cx + t * cw / 2, base - env * ch * rr(0.12, 0.62) - r * 0.25, r * rr(1.15, 1.6), r]);
     }
-    // a few towering heads near the middle
-    for (let i = 0, m = 2 + Math.floor(rnd() * 3); i < m; i++) {
-      const t = rr(-0.5, 0.5), r = ch * rr(0.22, 0.36), y = base - ch * rr(0.6, 0.92);
-      puffs.push([cx + t * cw / 2, y, r]);
-      for (let j = 0; j < 3; j++) { const a = -Math.PI / 2 + rr(-1.3, 1.3); puffs.push([cx + t * cw / 2 + Math.cos(a) * r * 0.8, y + Math.sin(a) * r * 0.8, r * rr(0.45, 0.65)]); }
+    for (let i = 0, m = rnd() < 0.6 ? 1 + Math.floor(rnd() * 2) : 0; i < m; i++) {
+      const x = cx + rr(-0.4, 0.4) * cw / 2, r = ch * rr(0.2, 0.3), y = base - ch * rr(0.5, 0.75);
+      puffs.push([x, y, r * 1.2, r]);
+      for (let j = 0; j < 2; j++) { const a = -Math.PI / 2 + rr(-1.2, 1.2); puffs.push([x + Math.cos(a) * r * 0.8, y + Math.sin(a) * r * 0.7, r * 0.7, r * 0.55]); }
     }
-    let x0 = 1e9, x1 = -1e9, y0 = 1e9;
-    for (const [x, y, r] of puffs) { x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r); y0 = Math.min(y0, y - r); }
-    const pad = 4, tw = Math.ceil(x1 - x0 + pad * 2), th = Math.ceil(base - y0 + pad * 2);
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const [x, y, rx, ry] of puffs) { x0 = Math.min(x0, x - rx); x1 = Math.max(x1, x + rx); y0 = Math.min(y0, y - ry); y1 = Math.max(y1, y + ry); }
+    const pad = Math.ceil(ch * 0.2 + 6), tw = Math.ceil(x1 - x0 + pad * 2), th = Math.ceil(y1 - y0 + pad * 2);
     const ox = x0 - pad, oy = y0 - pad;
     const mk = () => { const t = document.createElement('canvas'); t.width = tw; t.height = th; return t; };
-    const body = mk(), bc = body.getContext('2d');
-    const path = (g, dx, dy, grow) => {
+    const S = (g, dx, dy) => {
       g.beginPath();
-      for (const [x, y, r] of puffs) { g.moveTo(x - ox + dx + r + grow, y - oy + dy); g.arc(x - ox + dx, y - oy + dy, Math.max(1, r + grow), 0, TAU); }
+      for (const [x, y, rx, ry] of puffs) { g.moveTo(x - ox + dx + rx, y - oy + dy); g.ellipse(x - ox + dx, y - oy + dy, rx, ry, 0, 0, TAU); }
     };
-    // flat base: everything below it is cut away
-    bc.save(); bc.beginPath(); bc.rect(0, 0, tw, base - oy); bc.clip();
-    path(bc, 0, 0, 0); bc.fillStyle = rgb(P.cloudRim); bc.fill();
+    const [lu, lv] = lightAt(base - ch * 0.5);
+    const body = mk(), bc = body.getContext('2d');
+    // Each puff is lit on its own, warm toward the sun and cool violet away from it, the
+    // lower ones in front: the shaded flank of one puff against the lit face of the next
+    // is what makes a bank read layered rather than one cut-out.
+    const mid = mix(P.cloudLit, P.cloudShade, 0.4);
+    puffs.sort((p, q) => p[1] - q[1]);
+    for (const [x, y, rx, ry] of puffs) {
+      const X = x - ox, Y = y - oy;
+      bc.save(); bc.translate(X, Y); bc.scale(1, ry / rx);
+      const g = bc.createRadialGradient(lu * rx * 0.45, lv * rx * 0.45, 0, lu * rx * 0.2, lv * rx * 0.2, rx * 1.25);
+      g.addColorStop(0, rgb(P.cloudLit)); g.addColorStop(0.5, rgb(mid)); g.addColorStop(1, rgb(P.cloudShade));
+      bc.fillStyle = g; bc.beginPath(); bc.arc(0, 0, rx, 0, TAU); bc.fill();
+      bc.restore();
+    }
     bc.globalCompositeOperation = 'source-atop';
-    const dr = 3.2 * k; path(bc, -lu * dr, -lv * dr, 0); bc.fillStyle = rgb(P.cloudLit); bc.fill();
-    // shadow layer: silhouette minus the puffs shifted toward the light
-    const sh = mk(), sc = sh.getContext('2d');
-    path(sc, 0, 0, 0); sc.fillStyle = rgb(P.cloudShade); sc.fill();
-    sc.globalCompositeOperation = 'destination-out';
-    const ds = ch * 0.1; path(sc, lu * ds, lv * ds, -ch * 0.015); sc.fill();
-    bc.drawImage(sh, 0, 0);
-    // tops catch more light
-    const gt = bc.createLinearGradient(0, 0, 0, th * 0.6);
-    gt.addColorStop(0, rgb(P.cloudRim, 0.55)); gt.addColorStop(1, rgb(P.cloudRim, 0));
-    bc.fillStyle = gt; bc.fillRect(0, 0, tw, th);
-    // underside
-    const g = bc.createLinearGradient(0, base - oy - ch * 0.45, 0, base - oy);
-    g.addColorStop(0, rgb(P.cloudShade, 0)); g.addColorStop(1, rgb(P.cloudShade, 0.85));
-    bc.fillStyle = g; bc.fillRect(0, 0, tw, th);
-    bc.restore();
-    c.globalAlpha = alpha;
+    // the warm rim along the edge facing the sun
+    const rim = mk(), rc = rim.getContext('2d');
+    S(rc, 0, 0); rc.fillStyle = rgb(P.cloudRim); rc.fill();
+    rc.globalCompositeOperation = 'destination-out';
+    const dr = 2.4 * k + ch * 0.02; S(rc, -lu * dr, -lv * dr); rc.fill();
+    bc.drawImage(rim, 0, 0);
+    // a darker belly, then the base fades away instead of sitting on a ruled line
+    const gu = bc.createLinearGradient(0, base - oy - ch * 0.4, 0, base - oy + ch * 0.1);
+    gu.addColorStop(0, rgb(P.cloudDeep, 0)); gu.addColorStop(1, rgb(P.cloudDeep, 0.55));
+    bc.fillStyle = gu; bc.fillRect(0, 0, tw, th);
+    // aerial haze: further clouds sink into the air colour
+    if (depth > 0) { bc.fillStyle = rgb(haze, depth * 0.5); bc.fillRect(0, 0, tw, th); }
+    bc.globalCompositeOperation = 'destination-in';
+    const gb = bc.createLinearGradient(0, base - oy - ch * 0.2, 0, base - oy + ch * 0.12);
+    gb.addColorStop(0, 'rgba(0,0,0,1)'); gb.addColorStop(1, 'rgba(0,0,0,0)');
+    bc.fillStyle = gb; bc.fillRect(0, 0, tw, th);
+    c.globalAlpha = alpha; c.filter = `blur(${(0.5 + ch * 0.025 + depth * 1.8).toFixed(1)}px)`;   // one blur per cloud melts its puffs together
     for (const off of [0, -W, W]) if (ox + off < W && ox + off + tw > 0) c.drawImage(body, ox + off, oy);
-    c.globalAlpha = 1;
+    c.globalAlpha = 1; c.filter = 'none';
+  }
+  function cirrus(x, y, len, th, a) {
+    c.save(); c.filter = `blur(${(3 * k + 1).toFixed(1)}px)`;
+    for (const off of [0, -W, W]) {
+      c.save(); c.translate(x + off, y); c.rotate(rr(-0.1, 0.04));
+      for (let j = 0; j < 4; j++) {
+        const g = c.createLinearGradient(-len / 2, 0, len / 2, 0);
+        const lit = rgb(mix(P.cloudLit, P.cloudRim, 0.5), a * rr(0.5, 1));
+        g.addColorStop(0, rgb(P.cloudRim, 0)); g.addColorStop(P.sunX < 0.5 ? 0.3 : 0.7, lit); g.addColorStop(1, rgb(P.cloudRim, 0));
+        c.fillStyle = g; c.beginPath(); c.ellipse(rr(-0.1, 0.1) * len, rr(-1, 1) * th * 1.5, len * rr(0.3, 0.5), th * rr(0.4, 1), 0, 0, TAU); c.fill();
+      }
+      c.restore();
+    }
+    c.restore();
   }
   const cover = P.cloudCover;
-  // far, flat clouds near the horizon, then the big ones
-  for (let i = 0, n = Math.round(10 * cover * 2); i < n; i++) {
-    const cw = rr(90, 260) * k; cloud(rr(0, W), rr(0.78, 0.95) * H, cw, cw * rr(0.18, 0.3), 0.7);
+  for (let i = 0, n = Math.round(9 * cover); i < n; i++) { cirrus(rr(0, W), rr(0.06, 0.4) * H, rr(160, 480) * k, rr(4, 10) * k, 0.3); yield true; }
+  // far banks along the horizon, mid banks, a few small ones higher up
+  for (let i = 0, n = Math.round(16 * cover); i < n; i++) {
+    const cw = rr(160, 420) * k; cloud(rr(0, W), rr(0.82, 0.98) * H, cw, cw * rr(0.1, 0.17), 0.75, 0.9); yield true;
   }
-  for (let i = 0, n = Math.round(6 * cover * 2); i < n; i++) {
-    const cw = rr(260, 620) * k; cloud((i + rr(0.1, 0.9)) / n * W, rr(0.5, 0.82) * H, cw, cw * rr(0.32, 0.5), 1);
+  for (let i = 0, n = Math.round(12 * cover); i < n; i++) {
+    const cw = rr(280, 640) * k, base = rr(0.58, 0.84) * H;
+    cloud((i + rr(0.1, 0.9)) / n * W, base, cw, cw * rr(0.2, 0.32), clamp((base / H - 0.55) * 1.7, 0, 0.6), 1); yield true;
   }
-  for (let i = 0, n = Math.round(4 * cover * 2); i < n; i++) {
-    const cw = rr(60, 150) * k; cloud(rr(0, W), rr(0.22, 0.5) * H, cw, cw * rr(0.22, 0.35), 0.95);
+  for (let i = 0, n = Math.round(6 * cover); i < n; i++) {
+    const cw = rr(80, 200) * k; cloud(rr(0, W), rr(0.25, 0.5) * H, cw, cw * rr(0.18, 0.28), 0.05, 0.9); yield true;
   }
   return cv;
 }
 
 /* ------------------------------------------------------------------ */
-/* Foreground branch with blossoms; it sways and sheds petals           */
+/* Foreground branch with blossoms, backlit; it sways and sheds         */
 /* ------------------------------------------------------------------ */
-let branchCv = null, blossoms = [], branchPivot = [0, 0];
-let sway = 0, swayV = 0;
-function buildBranch() {
-  const P = stage.pal, dpr = stage.dpr, w = stage.w, h = stage.h;
+let branchCv = null, branchPrev = null, blossoms = [], branchPivot = [0, 0];
+let sway = 0, swayV = 0, shiver = 0;
+function buildBranch(P) {
+  const dpr = stage.dpr, w = stage.w, h = stage.h;
   const cv = document.createElement('canvas'); cv.width = Math.ceil(w * dpr); cv.height = Math.ceil(h * dpr);
   const c = cv.getContext('2d'); c.scale(dpr, dpr);
   let seed = 11;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const rr = (a, b) => a + (b - a) * rnd();
   const k = Math.min(w, h * 1.4) / 1000;   // size of the branch
-  const ends = [];
-  const twigs = [];
+  const ends = [], twigs = [];
   function grow(x, y, ang, len, thick, depth) {
     const seg = 6, pts = [[x, y]];
     let a = ang;
@@ -391,43 +527,97 @@ function buildBranch() {
   branchPivot = [x0, y0];
   grow(x0, y0, 0.32, 620 * k, 30 * k, 3);
   grow(x0, y0 + 40 * k, 0.75, 360 * k, 18 * k, 2);
-  // bark: dark fill with a lit upper edge
+  // the sun is behind the branch: its edges facing the sun catch a rim, hottest close to it
+  const sx = P.sunX * w, sy = P.sunY * h, R2 = (0.32 * h) ** 2;
+  const toSun = (x, y) => { const dx = sx - x, dy = sy - y, d = Math.hypot(dx, dy) || 1; return [dx / d, dy / d, Math.exp(-d * d / R2)]; };
+  const hot = mix(P.barkRim, [255, 244, 222], 0.5);
   twigs.sort((a, b) => b.thick - a.thick);
-  for (const t of twigs) {
-    for (const [col, off, wmul] of [[P.bark, 0, 1], [P.barkHi, -0.28, 0.32]]) {
-      c.beginPath();
-      t.pts.forEach(([x, y], i) => {
-        const yy = y + off * t.thick * (1 - i / t.pts.length);
-        i ? c.lineTo(x, yy) : c.moveTo(x, yy);
-      });
-      c.lineCap = 'round'; c.lineJoin = 'round';
-      c.strokeStyle = rgb(col); c.lineWidth = Math.max(1.2, t.thick * wmul); c.stroke();
-    }
-    // taper: overdraw the far half thinner
+  const segs = [];
+  for (const t of twigs) for (let i = 0; i < t.pts.length - 1; i++) {
+    const [ax, ay] = t.pts[i], [bx, by] = t.pts[i + 1];
+    segs.push({ ax, ay, bx, by, th: Math.max(1.2, t.thick * (1 - 0.5 * i / (t.pts.length - 1))), L: toSun((ax + bx) / 2, (ay + by) / 2) });
   }
-  // blossoms: five-petal flowers in clusters, cel-shaded, a few buds
+  const line = (s, dx, dy, wd) => { c.beginPath(); c.moveTo(s.ax + dx, s.ay + dy); c.lineTo(s.bx + dx, s.by + dy); c.lineWidth = wd; c.stroke(); };
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  // three passes, so a thin twig's bark always covers the rim of the bough it grows from
+  for (const s of segs) { const [lx, ly, nr] = s.L; c.strokeStyle = rgb(mix(mix(P.barkRim, P.bark, 0.45 * (1 - nr)), hot, nr), 0.35 + 0.65 * nr); line(s, lx * s.th * (0.08 + 0.1 * nr), ly * s.th * (0.08 + 0.1 * nr), s.th); }
+  c.strokeStyle = rgb(P.bark);
+  for (const s of segs) line(s, 0, 0, s.th * 0.92);
+  for (const s of segs) {
+    const [lx, ly] = s.L;
+    c.strokeStyle = rgb(P.barkMid, 0.6); line(s, lx * s.th * 0.17, ly * s.th * 0.17, s.th * 0.34);
+    // cherry bark: lenticels, short dark bands around the stem
+    if (s.th > 5) {
+      const dx = s.bx - s.ax, dy = s.by - s.ay, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
+      c.strokeStyle = rgb(mix(P.bark, [0, 0, 0], 0.4), 0.3); c.lineWidth = Math.max(0.7, s.th * 0.05);
+      for (let d = rr(0, s.th * 2); d < L; d += s.th * rr(1.2, 3)) {
+        const px = s.ax + ux * d, py = s.ay + uy * d, hl = s.th * rr(0.15, 0.32), o = rr(-0.15, 0.15) * s.th;
+        c.beginPath(); c.moveTo(px - uy * (o - hl), py + ux * (o - hl)); c.lineTo(px - uy * (o + hl), py + ux * (o + hl)); c.stroke();
+      }
+    }
+  }
+  // blossoms: Somei-Yoshino, five near-white petals, pink at the heart, crimson-tipped stamens
   blossoms = [];
+  const flowers = [];
   for (const [ex, ey] of ends) {
     const n = 2 + Math.floor(rnd() * 4);
     for (let i = 0; i < n; i++) {
-      const bx = ex + (rnd() - 0.5) * 46 * k, by = ey + (rnd() - 0.5) * 40 * k, r = (11 + rnd() * 9) * k;
-      if (rnd() < 0.15) { c.beginPath(); c.ellipse(bx, by, r * 0.35, r * 0.5, rnd() * 3, 0, TAU); c.fillStyle = rgb(P.deep); c.fill(); continue; }
-      blossoms.push([bx, by]);
-      const rot = rnd() * TAU, tilt = 0.6 + rnd() * 0.4;
-      c.save(); c.translate(bx, by); c.rotate(rot); c.scale(1, tilt);
-      for (let p = 0; p < 5; p++) {
-        c.save(); c.rotate(p * TAU / 5); c.translate(0, -r * 0.55); c.scale(r * 0.95, r * 1.05);
-        petalPath(c);
-        const gr = c.createLinearGradient(0, -0.5, 0, 0.5);
-        gr.addColorStop(0, rgb(P.bloomPale)); gr.addColorStop(1, rgb(P.bloom));
-        c.fillStyle = gr; c.fill();
-        c.lineWidth = 0.05; c.strokeStyle = rgb(P.ink, 0.45); c.stroke();
-        c.restore();
-      }
-      c.beginPath(); c.arc(0, 0, r * 0.22, 0, TAU); c.fillStyle = rgb(P.deep); c.fill();
-      for (let s = 0; s < 7; s++) { const a = s / 7 * TAU; c.fillStyle = rgb([255, 226, 140]); c.fillRect(Math.cos(a) * r * 0.35 - 1, Math.sin(a) * r * 0.35 - 1, 2, 2); }
+      const bx = ex + (rnd() - 0.5) * 50 * k, by = ey + (rnd() - 0.5) * 44 * k + 6 * k, r = (12 + rnd() * 8) * k;
+      // pedicel from the spur
+      c.beginPath(); c.moveTo(ex, ey); c.quadraticCurveTo((ex + bx) / 2, Math.max(ey, by) + 4 * k, bx, by);
+      c.strokeStyle = rgb(mix(P.bark, [110, 40, 45], 0.5)); c.lineWidth = Math.max(0.8, 1.3 * k); c.stroke();
+      flowers.push([bx, by, r, rnd() < 0.13]);
+    }
+  }
+  const sepal = rgb(mix([122, 40, 50], P.bark, 0.3));
+  for (const [bx, by, r, bud] of flowers) {
+    const [lx, ly, nr] = toSun(bx, by), rot = rnd() * TAU, tilt = 0.55 + rnd() * 0.45;
+    c.save(); c.translate(bx, by); c.rotate(rot);
+    if (bud) {
+      c.scale(1, 1.35);
+      const g = c.createRadialGradient(0, -r * 0.1, 0, 0, 0, r * 0.4);
+      g.addColorStop(0, rgb(SK.hex(SK.INK.usuzakura))); g.addColorStop(1, rgb(SK.hex(SK.INK.toki)));
+      c.beginPath(); c.ellipse(0, 0, r * 0.3, r * 0.36, 0, 0, TAU); c.fillStyle = g; c.fill();
+      c.beginPath(); c.ellipse(0, r * 0.3, r * 0.2, r * 0.12, 0, 0, TAU); c.fillStyle = sepal; c.fill();
+      c.restore(); continue;
+    }
+    blossoms.push([bx, by]);
+    c.scale(1, tilt);
+    // sepals peek between the petals of a flower seen at an angle
+    if (tilt < 0.85) for (let p = 0; p < 5; p++) {
+      c.save(); c.rotate((p + 0.5) * TAU / 5); c.beginPath(); c.ellipse(0, -r * 0.42, r * 0.1, r * 0.26, 0, 0, TAU); c.fillStyle = sepal; c.fill(); c.restore();
+    }
+    const tintF = [0, 0, 0, 0, 1, 1, 2][(rnd() * 7) | 0], v = rnd() < 0.6 ? 1 : 0;
+    for (let p = 0; p < 5; p++) {
+      c.save(); c.rotate(p * TAU / 5 + rr(-0.12, 0.12));
+      const s = r / 1.8 * rr(0.94, 1.06);
+      c.translate(0, -r * 0.5); c.scale(s * rr(0.95, 1.08) * (rnd() < 0.5 ? -1 : 1), s);
+      // the sun's direction in this petal's own units
+      const m = c.getTransform().inverse(); let ux = m.a * lx + m.c * ly, uy = m.b * lx + m.d * ly; const ul = Math.hypot(ux, uy) || 1;
+      painter(P, tintF, ux / ul, uy / ul, { veins: true, rim: 0.55 + 0.45 * nr, rimW: 0.16 })(c, () => SK.petalPath(c, v));
       c.restore();
     }
+    // the heart: pink deepening to crimson
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, r * 0.3);
+    g.addColorStop(0, rgb(SK.hex(SK.INK.karakurenai), 0.75)); g.addColorStop(0.35, rgb(SK.hex(SK.INK.toki), 0.8)); g.addColorStop(1, rgb(SK.hex(SK.INK.nadeshiko), 0));
+    c.fillStyle = g; c.beginPath(); c.arc(0, 0, r * 0.3, 0, TAU); c.fill();
+    // stamens: fine pale filaments with crimson anthers
+    const ns = 14 + ((rnd() * 6) | 0);
+    for (let q = 0; q < ns; q++) {
+      const a = q / ns * TAU + rr(-0.15, 0.15), L = r * rr(0.3, 0.46), ex2 = Math.cos(a) * L, ey2 = Math.sin(a) * L;
+      c.beginPath(); c.moveTo(0, 0); c.lineTo(ex2, ey2); c.strokeStyle = 'rgba(250,228,232,0.85)'; c.lineWidth = Math.max(0.5, r * 0.022); c.stroke();
+      c.beginPath(); c.arc(ex2, ey2, Math.max(0.7, r * 0.045), 0, TAU); c.fillStyle = q % 3 ? SK.INK.karakurenai : '#8f1238'; c.fill();
+    }
+    c.beginPath(); c.arc(0, 0, r * 0.05, 0, TAU); c.fillStyle = 'rgba(240,220,170,0.9)'; c.fill();
+    // backlit: the thin petals glow where the sun is behind them
+    if (nr > 0.05) {
+      c.globalCompositeOperation = 'lighter';
+      const gl = c.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 1.1);
+      gl.addColorStop(0, rgb(P.glow, P.trans * nr * 0.5)); gl.addColorStop(1, rgb(P.glow, 0));
+      c.fillStyle = gl; c.beginPath(); c.arc(0, 0, r * 1.1, 0, TAU); c.fill();
+      c.globalCompositeOperation = 'source-over';
+    }
+    c.restore();
   }
   return cv;
 }
@@ -439,8 +629,8 @@ const px = new Float32Array(MAXN), py = new Float32Array(MAXN), vx = new Float32
 const rot = new Float32Array(MAXN), spin = new Float32Array(MAXN), flip = new Float32Array(MAXN), flipR = new Float32Array(MAXN);
 const ph = new Float32Array(MAXN), phF = new Float32Array(MAXN), swA = new Float32Array(MAXN), glide = new Float32Array(MAXN);
 const fall = new Float32Array(MAXN), resp = new Float32Array(MAXN), size = new Float32Array(MAXN), air = new Float32Array(MAXN);
-const curl = new Float32Array(MAXN), curlRest = new Float32Array(MAXN);
-const lay = new Uint8Array(MAXN), tint = new Uint8Array(MAXN), alive = new Uint8Array(MAXN);
+const curl = new Float32Array(MAXN), curlRest = new Float32Array(MAXN), swT = new Float32Array(MAXN);
+const lay = new Uint8Array(MAXN), kind = new Uint8Array(MAXN), alive = new Uint8Array(MAXN);
 let live = 0, target = 0, density = 1, first = true;
 
 function pickLayer() {
@@ -448,37 +638,64 @@ function pickLayer() {
   for (let i = 0; i < LAYERS.length; i++) { r -= LAYERS[i].share; if (r <= 0) return i; }
   return 2;
 }
+const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 2;
+// Each set shakes one part of the branch: the blossoms nearest the set's source height.
+let twig = null, srcSeen = -1;
+function shedBlossom() {
+  if (wind.source.y !== srcSeen || !twig) {
+    srcSeen = wind.source.y;
+    const ty = (1 - wind.source.y) * stage.h;
+    let best = 1e9;
+    for (const b of blossoms) { const d = Math.abs(b[1] - ty) + rand(0, stage.h * 0.12); if (d < best) { best = d; twig = b; } }
+  }
+  const R = stage.h * 0.22;
+  for (let n = 0; n < 10; n++) { const b = blossoms[(Math.random() * blossoms.length) | 0]; if (Math.hypot(b[0] - twig[0], b[1] - twig[1]) < R) return b; }
+  return twig;
+}
 function spawn(i, anywhere) {
-  const li = (lay[i] = pickLayer()), L = LAYERS[li], V = layerView(L);
-  const base = wind.P.base, dX = wind.dirX;
-  let x, y;
-  const m = 0.6;
-  if (anywhere) { x = rand(V.x0, V.x1); y = rand(V.y0, V.y1); }
-  else if (li === 2 && blossoms.length && Math.random() < 0.2 + 0.35 * wind.I) {
-    // shed from the branch, which lives on the main layer
-    const [bx, by] = blossomWorld(blossoms[(Math.random() * blossoms.length) | 0], L.s);
-    x = bx; y = by;
+  let li, x, y, still = false;
+  const rib = wind.ribbon, dX = wind.dirX, sgn = dX >= 0 ? 1 : -1;
+  if (!anywhere && rib > 0.2 && Math.random() < rib) {
+    // A set: what comes loose arrives as one streamer, off the branch or off the upwind
+    // edge at the set's source height (its depth picks the layer)
+    if (blossoms.length && Math.random() < 0.4) {
+      li = 2; [x, y] = blossomWorld(shedBlossom(), 1); still = true;
+    } else {
+      const z = wind.source.z;
+      li = z < -0.35 ? 0 : z < 0.1 ? 1 : 2;
+      const V = layerView(LAYERS[li]), Hh = V.y1 - V.y0;
+      x = sgn > 0 ? V.x0 + 0.3 : V.x1 - 0.3;
+      y = clamp(V.y0 + Hh * (wind.source.y + gauss() * wind.source.spread), V.y0, V.y1);
+    }
   } else {
-    // In through the upwind side or the top, where the air flows in, and as often as it
-    // flows in: a spot where it comes in slowly gets fewer, so nothing piles into streaks.
-    const side = Math.abs(dX) * base * 0.8 * (V.y1 - V.y0), top = 0.75 * (V.x1 - V.x0);
-    const sgn = dX >= 0 ? 1 : -1, fMax = base + wind.P.turb * 1.5 + 1.2;
-    for (let tries = 0; tries < 12; tries++) {
-      const fromSide = Math.random() < side / (side + top);
-      if (fromSide) { x = sgn > 0 ? V.x0 + 0.3 : V.x1 - 0.3; y = rand(V.y0, V.y1); }
-      else { x = rand(V.x0, V.x1); y = V.y1 - 0.3; }
-      const w = windAt2(li, x, y);
-      const inflow = fromSide ? w[0] * sgn : 0.7 - w[1];
-      if (Math.random() * fMax < inflow) break;
+    li = pickLayer();
+    const L = LAYERS[li], V = layerView(L);
+    if (!anywhere && li === 2 && blossoms.length && Math.random() < 0.05 + 0.2 * wind.shedKick) {
+      [x, y] = blossomWorld(blossoms[(Math.random() * blossoms.length) | 0], 1); still = true;
+    } else if (anywhere) { x = rand(V.x0, V.x1); y = rand(V.y0, V.y1); }
+    else {
+      // In through the upwind side or the top, where the air flows in, and as often as it
+      // flows in: a spot where it comes in slowly gets fewer, so nothing piles into streaks.
+      const base = wind.P.base;
+      const side = Math.abs(dX) * base * 0.8 * (V.y1 - V.y0), top = 0.75 * (V.x1 - V.x0);
+      const fMax = base + wind.P.turb * 1.5 + 1.2;
+      for (let tries = 0; tries < 12; tries++) {
+        const fromSide = Math.random() < side / (side + top);
+        if (fromSide) { x = sgn > 0 ? V.x0 + 0.3 : V.x1 - 0.3; y = rand(V.y0, V.y1); }
+        else { x = rand(V.x0, V.x1); y = V.y1 - 0.3; }
+        const w = windAt2(li, x, y);
+        const inflow = fromSide ? w[0] * sgn : 0.7 - w[1];
+        if (Math.random() * fMax < inflow) break;
+      }
     }
   }
-  px[i] = x; py[i] = y;
-  const w0 = windAt2(li, x, y);
-  vx[i] = w0[0]; vy[i] = w0[1] - 0.5;
+  lay[i] = li; px[i] = x; py[i] = y;
+  const w0 = windAt2(li, x, y), k0 = still ? 0.5 : 1;     // torn off the branch, it starts near rest
+  vx[i] = w0[0] * k0; vy[i] = w0[1] * k0 - 0.5;
   rot[i] = rand(0, TAU); spin[i] = rand(-1.6, 1.6); flip[i] = rand(0, TAU); flipR[i] = rand(1.2, 3.4) * (Math.random() < 0.5 ? -1 : 1);
   ph[i] = rand(0, TAU); phF[i] = rand(1.6, 2.8); swA[i] = rand(0.5, 1.0); glide[i] = rand(0.35, 0.8);
-  fall[i] = rand(0.5, 0.85); resp[i] = rand(2.6, 6.0); size[i] = rand(0.8, 1.2); air[i] = 0;
-  const r = Math.random(); tint[i] = r < 0.3 ? 0 : r < 0.82 ? 1 : 2;
+  fall[i] = rand(0.5, 0.85); resp[i] = rand(2.6, 6.0); size[i] = 0.7 + 0.7 * Math.pow(Math.random(), 1.5); air[i] = 0;
+  kind[i] = pickKind(); swT[i] = Math.random();
   curlRest[i] = rand(0.3, 0.8); curl[i] = curlRest[i];
   alive[i] = 1; live++;
 }
@@ -487,18 +704,22 @@ function blossomWorld(b, s) {
   return stage.toWorld(sx, sy, s);
 }
 function branchToScreen(x, y) {
-  const [ox, oy] = branchPivot, c = Math.cos(sway), s = Math.sin(sway);
+  const [ox, oy] = branchPivot, a = sway + shiver, c = Math.cos(a), s = Math.sin(a);
   const dx = x - ox, dy = y - oy;
   return [ox + dx * c - dy * s, oy + dx * s + dy * c];
 }
 
 function updatePetals(dt) {
-  target = Math.min(MAXN, Math.round(BASE * density * (0.25 + 1.75 * Math.pow(wind.I, 1.3))));
-  // fill gaps gradually (all at once on the first frame)
-  let budget = first ? target : Math.ceil(Math.max(0, target - live) * Math.min(1, dt * 1.5)) + 2;
+  // The breath: in a lull (shed ≈ 0.2) few petals come loose and the air clears; in a set
+  // (up to ≈ 1.6) they pour. Shed sets the standing count, the refill rate and how many
+  // leavers are replaced at once.
+  const shed = wind.shed;
+  const full = BASE * density * (0.25 + 1.75 * Math.pow(wind.I, 1.3));
+  target = Math.min(MAXN, Math.round(full * (0.4 + 0.6 * Math.min(shed, 1.6))));
+  let budget = first ? target : Math.ceil(Math.max(0, target - live) * Math.min(1, dt * 1.4 * shed)) + (Math.random() < shed ? 1 : 0);
   for (let i = 0; i < MAXN && budget > 0 && live < target; i++) if (!alive[i]) { spawn(i, first); budget--; }
   first = false;
-  const views = LAYERS.map(layerView);
+  const views = LAYERS.map(layerView), keep = Math.min(1, shed);
   for (let i = 0; i < MAXN; i++) {
     if (!alive[i]) continue;
     const li = lay[i], V = views[li];
@@ -525,25 +746,24 @@ function updatePetals(dt) {
     const out = py[i] < V.y0 || px[i] < V.x0 - 1 || px[i] > V.x1 + 1 || py[i] > V.y1 + 3;
     if (out) {
       alive[i] = 0; live--;
-      if (live < target) spawn(i, false);
+      if (live < target && Math.random() < keep) spawn(i, false);
     }
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Air streaks: anime speed lines in gusts, or flow lines when toggled  */
+/* Air streaks: soft speed lines as a set passes, or flow lines        */
 /* ------------------------------------------------------------------ */
 const STREAK_LEN = 26, STREAK_DT = 1 / 50;
 const streaks = [];
 let showLines = false;
 function updateStreaks(dt) {
-  const gust = wind.gusts.reduce((m, g) => Math.max(m, g.env * g.amp), 0) / 12;
-  const want = showLines ? 34 : REDUCED ? 0 : Math.round(clamp((wind.I - 0.42) * 30 + gust * 14, 0, 26));
-  if (streaks.length < want && Math.random() < dt * (showLines ? 30 : 8)) {
+  const want = showLines ? 34 : REDUCED ? 0 : Math.round(clamp(wind.pressure * 26 + (wind.I - 0.6) * 10, 0, 24));
+  if (streaks.length < want && Math.random() < dt * (showLines ? 30 : 10)) {
     const V = layerView(LAYERS[2]), dX = wind.dirX || 1e-3;
     const x = showLines ? rand(V.x0, V.x1) : (dX > 0 ? V.x0 + rand(0, 3) : V.x1 - rand(0, 3));
     const y0 = rand(V.y0 + 1, V.y1 - 1);
-    streaks.push({ pts: [[x, y0], [x, y0]], age: 0, life: showLines ? rand(2.5, 4) : rand(0.6, 1.2), wv: rand(0.6, 1.6), speedy: !showLines });
+    streaks.push({ pts: [[x, y0], [x, y0]], age: 0, life: showLines ? rand(2.5, 4) : rand(0.7, 1.3), wv: rand(0.5, 1.1), speedy: !showLines });
   }
   for (let k = streaks.length - 1; k >= 0; k--) {
     const s = streaks[k];
@@ -559,6 +779,8 @@ function drawStreaks(c) {
   const P = stage.pal, dpr = stage.dpr;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.lineCap = 'round';
+  // thin and faint, stronger the harder the set blows
+  const k = 0.12 + 0.2 * wind.pressure;
   for (const s of streaks) {
     const n = s.pts.length; if (n < 3) continue;
     const env = Math.sin(Math.PI * clamp(s.age / s.life, 0, 1));
@@ -566,8 +788,8 @@ function drawStreaks(c) {
     for (let i = 1; i < n; i++) {
       const p = stage.toScreen(s.pts[i][0], s.pts[i][1]), f = i / n;
       c.beginPath(); c.moveTo(prev[0], prev[1]); c.lineTo(p[0], p[1]);
-      c.strokeStyle = rgb(P.streak, (s.speedy ? 0.7 : 0.5) * env * f);
-      c.lineWidth = s.wv * (0.4 + 1.4 * f) * (s.speedy ? 1.3 : 1);
+      c.strokeStyle = rgb(P.streak, (s.speedy ? k : 0.45) * env * f);
+      c.lineWidth = s.wv * (0.3 + 0.8 * f);
       c.stroke();
       prev = p;
     }
@@ -575,15 +797,15 @@ function drawStreaks(c) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Glints: a four-point sparkle when a petal turns its face to the light */
+/* Glints: a small sparkle when a near petal turns its face to the sun  */
 /* ------------------------------------------------------------------ */
 const glints = [];
 function drawGlints(c, dt) {
   const P = stage.pal, dpr = stage.dpr;
-  const rate = REDUCED ? 0 : 0.035 + 0.05 * P.night;
+  const rate = REDUCED ? 0 : 0.02 + 0.03 * P.night;
   for (let i = 0; i < MAXN; i++) {
-    if (!alive[i] || lay[i] < 2 || glints.length > 40) continue;
-    if (Math.random() < rate * dt && Math.cos(flip[i]) > 0.9) glints.push({ i, age: 0, life: 0.45, r: rand(5, 11) * (lay[i] === 3 ? 1.8 : 1) });
+    if (!alive[i] || lay[i] < 2 || glints.length > 24) continue;
+    if (Math.random() < rate * dt && Math.cos(flip[i]) > 0.94) glints.push({ i, age: 0, life: 0.4, r: rand(3, 7) * (lay[i] === 3 ? 1.8 : 1) });
   }
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.globalCompositeOperation = 'lighter';
@@ -592,11 +814,10 @@ function drawGlints(c, dt) {
     if (g.age > g.life || !alive[g.i]) { glints.splice(k, 1); continue; }
     const L = LAYERS[lay[g.i]], [x, y] = stage.toScreen(px[g.i], py[g.i], L.s);
     const e = Math.sin(Math.PI * g.age / g.life), r = g.r * e;
-    c.fillStyle = rgb(P.glint, 0.9 * e);
+    c.fillStyle = rgb(P.glint, 0.55 * e);
     c.beginPath();
     c.moveTo(x, y - r); c.quadraticCurveTo(x, y, x + r * 0.7, y); c.quadraticCurveTo(x, y, x, y + r);
     c.quadraticCurveTo(x, y, x - r * 0.7, y); c.quadraticCurveTo(x, y, x, y - r); c.fill();
-    c.beginPath(); c.arc(x, y, r * 0.18, 0, TAU); c.fill();
   }
   c.globalCompositeOperation = 'source-over';
 }
@@ -604,25 +825,18 @@ function drawGlints(c, dt) {
 /* ------------------------------------------------------------------ */
 /* Frame                                                               */
 /* ------------------------------------------------------------------ */
-let t = 0, gridTurn = 0, rebuildT = 0;
-function rebuildLook(all) {
-  buildSprites();
-  branchCv = buildBranch();
-  if (all) {
-    skyPrev = skyCv; cloudPrev = cloudCv;
-    skyCv = buildSky(); cloudCv = buildClouds();
-    skyFade = skyPrev ? 0 : 1;
-  }
+let t = 0, gridTurn = 0;
+// Everything painted is built from the scene's target palette. On a scene change the old
+// paintings stay on screen and fade out: the sky and branch crossfade, and each petal
+// switches over at its own moment, so the change dissolves through the swarm.
+function rebuildLook(P, fade) {
+  if (fade && look) { job = sceneJob(P); job.P = P; return; }
+  job = null; lookPrev = branchPrev = skyPrev = cloudPrev = null; petalFade = skyFade = 1;
+  look = buildSprites(P); branchCv = buildBranch(P); skyCv = buildSky(P); cloudCv = buildClouds(P); bloomCv = buildBloom(P);
 }
-stage.onResize(() => { wind.W = stage.halfW; if (stage.pal.skyTop) { skyPrev = cloudPrev = null; rebuildLook(true); skyFade = 1; } });
-stage.onScene((key, instant) => {
-  if (instant) { rebuildLook(true); skyPrev = cloudPrev = null; skyFade = 1; return; }
-  // the sky crossfades straight to the new painting; petals and branch follow the eased palette
-  const keep = stage.pal; stage.pal = Object.fromEntries(Object.entries(stage.palT).map(([k, v]) => [k, Array.isArray(v) ? v.slice() : v]));
-  skyPrev = skyCv; cloudPrev = cloudCv;
-  skyCv = buildSky(); cloudCv = buildClouds(); skyFade = 0;
-  stage.pal = keep;
-});
+const palCopy = src => Object.fromEntries(Object.entries(src).map(([k, v]) => [k, Array.isArray(v) ? v.slice() : v]));
+stage.onResize(() => { wind.W = stage.halfW; if (stage.pal.skyTop) rebuildLook(palCopy(stage.palT), false); });
+stage.onScene((key, instant) => rebuildLook(palCopy(stage.palT), !instant));
 
 function update(dt) {
   t += dt;
@@ -632,37 +846,79 @@ function update(dt) {
   sampleGrid(gridTurn % 4); sampleGrid((gridTurn + 1) % 4); gridTurn += 2;
   updatePetals(dt);
   updateStreaks(dt);
-  // branch sways with the wind at its tip, a damped spring
+  // the branch follows the set: it leans as one passes, shivers while it blows, settles in the lull
   const tip = stage.toWorld(stage.w * 0.3, stage.h * 0.2);
-  const w = windAt2(2, tip[0], tip[1]);
-  const goal = clamp(w[0] * 0.006 + w[1] * 0.004, -0.06, 0.06) + Math.sin(t * 1.3) * 0.004 * (0.3 + wind.I);
+  const w = windAt2(2, tip[0], tip[1]), pr = wind.pressure, sg = wind.dirX >= 0 ? 1 : -1;
+  const goal = clamp(w[0] * 0.004 + w[1] * 0.003, -0.05, 0.05) + sg * pr * 0.028 + Math.sin(t * 1.3) * 0.003 * (0.3 + wind.I);
   swayV += ((goal - sway) * 22 - swayV * 4.5) * dt;
   sway += swayV * dt;
+  shiver = pr * (Math.sin(t * 13.1) * 0.0022 + Math.sin(t * 19.7 + 1.3) * 0.0014);
   cloudX += (0.4 + wind.P.base * 0.9) * dt * (wind.dirX >= 0 ? 1 : -1);
 }
 
+// per-frame scratch for the backlight pass: transform, sprite and strength of each glowing petal
+const GT = new Float32Array(MAXN * 6), GA = new Float32Array(MAXN), GS = new Array(MAXN);
 function drawPetalLayer(c, li) {
-  const L = LAYERS[li], S = sprites[li], dpr = stage.dpr;
+  const L = LAYERS[li], dpr = stage.dpr, P = stage.pal;
   const cx = stage.w / 2 * dpr, cy = stage.h / 2 * dpr, u = stage.unit * L.s * dpr, Hc = stage.Hc;
+  const sx0 = P.sunX * stage.w * dpr, sy0 = P.sunY * stage.h * dpr, iR2 = 1 / (0.3 * (stage.h * dpr) ** 2);
+  const prev = lookPrev && petalFade < 1 ? lookPrev : null, trans = P.trans;
+  let ng = 0;
   c.globalAlpha = L.alpha;
   for (let i = 0; i < MAXN; i++) {
     if (!alive[i] || lay[i] !== li) continue;
+    const set = prev && petalFade < swT[i] ? prev : look;
     const sx = cx + px[i] * u, sy = cy - (py[i] - Hc) * u;
-    const fc = Math.cos(flip[i]), face = fc >= 0 ? 0 : 1, sp = S[tint[i]][face][Math.min(3, (curl[i] * 3 + 0.5) | 0)];
-    const fx = Math.max(0.08, Math.abs(fc)) * size[i], fy = size[i];
+    const fc = Math.cos(flip[i]), afc = fc < 0 ? -fc : fc, face = fc >= 0 ? 0 : 1, ci = Math.min(3, (curl[i] * 3 + 0.5) | 0);
     const cr = Math.cos(rot[i]), sr = Math.sin(rot[i]);
-    const ox = fx / RP.Stage2D.OVER, oy = fy / RP.Stage2D.OVER;
+    // the sun in the petal's own frame: mirror so it lights the -x side, pick the bin by its tilt
+    const lx = sx0 - sx, ly = sy0 - sy, ax = lx * cr + ly * sr, ay = ly * cr - lx * sr;
+    let b = 0;
+    if (set.nb[li] > 1) { const r = ay / (Math.sqrt(ax * ax + ay * ay) + 1e-6); b = r < -0.5 ? 0 : r > 0.5 ? 2 : 1; }
+    const sp = set.sp[li][kind[i]][face][ci][b];
+    const ox = (ax > 0 ? -1 : 1) * Math.max(0.08, afc) * size[i] / sp.o, oy = size[i] / sp.o;
     c.setTransform(cr * ox, sr * ox, -sr * oy, cr * oy, sx, sy);
     c.drawImage(sp.cv, -sp.w / 2, -sp.h / 2);
+    // backlight: a face turned to us glows when the sun is behind it, an edge-on one keeps a lit sliver
+    const g = trans * (afc * afc + 0.6 * (1 - afc) ** 3) * (0.3 + 0.7 * Math.exp(-(lx * lx + ly * ly) * iR2));
+    if (g > 0.03) {
+      const q = ng * 6;
+      GT[q] = cr * ox; GT[q + 1] = sr * ox; GT[q + 2] = -sr * oy; GT[q + 3] = cr * oy; GT[q + 4] = sx; GT[q + 5] = sy;
+      GA[ng] = g * L.alpha; GS[ng] = set.glow[li][KINDS[kind[i]].v][face][ci]; ng++;
+    }
+  }
+  if (ng) {
+    c.globalCompositeOperation = 'lighter';
+    for (let n = 0; n < ng; n++) {
+      const q = n * 6, sp = GS[n];
+      c.globalAlpha = GA[n];
+      c.setTransform(GT[q], GT[q + 1], GT[q + 2], GT[q + 3], GT[q + 4], GT[q + 5]);
+      c.drawImage(sp.cv, -sp.w / 2, -sp.h / 2);
+    }
+    c.globalCompositeOperation = 'source-over';
   }
   c.globalAlpha = 1;
+}
+
+function drawBloom(c, a, size) {
+  const P = stage.pal, W = stage.canvas.width, H = stage.canvas.height;
+  if (!bloomCv || a <= 0.01) return;
+  const d = H * size, x = P.sunX * W, y = P.sunY * H;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalCompositeOperation = 'lighter'; c.globalAlpha = Math.min(1, a);
+  c.drawImage(bloomCv, x - d / 2, y - d / 2, d, d);
+  c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
 }
 
 function draw(c, dt) {
   const P = stage.pal, dpr = stage.dpr, W = stage.canvas.width, H = stage.canvas.height;
   if (!skyCv) return;
-  if (stage.easing > 0 && (rebuildT += dt) > 0.2) { rebuildT = 0; buildSprites(); branchCv = buildBranch(); }
   skyFade = Math.min(1, skyFade + dt / 1.6);
+  if (skyFade >= 1) { branchPrev = skyPrev = cloudPrev = null; }
+  runJob(1.5);
+  petalFade = Math.min(1, petalFade + dt / 1.6);
+  if (petalFade >= 1) lookPrev = null;
+  const fa = smooth(0, 1, skyFade);
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1;
   // sky and clouds, crossfading on scene change
@@ -675,35 +931,24 @@ function draw(c, dt) {
       c.drawImage(cl, off - cw, 0, cw + 1, H); c.drawImage(cl, off, 0, cw, H);
     }
   };
-  if (skyPrev && skyFade < 1) drawSky(skyPrev, cloudPrev, 1);
-  drawSky(skyCv, cloudCv, skyFade < 1 && skyPrev ? smooth(0, 1, skyFade) : 1);
+  if (skyPrev) drawSky(skyPrev, cloudPrev, 1);
+  drawSky(skyCv, cloudCv, skyPrev ? fa : 1);
   c.globalAlpha = 1;
-  // light rays from the sun
-  if (P.rays > 0.01) {
-    const sx = P.sunX * W, sy = P.sunY * H, L = Math.hypot(W, H);
-    c.globalCompositeOperation = 'lighter';
-    for (let k = 0; k < 6; k++) {
-      const a = 1.9 + k * 0.42 + Math.sin(t * 0.07 + k * 1.7) * 0.06, wd = 0.035 + 0.025 * Math.sin(k * 3.1);
-      const al = P.rays * (0.45 + 0.55 * Math.sin(t * 0.21 + k * 2.3) ** 2);
-      const g = c.createLinearGradient(sx, sy, sx + Math.cos(a) * L, sy + Math.sin(a) * L);
-      g.addColorStop(0, rgb(P.sun, al)); g.addColorStop(0.6, rgb(P.sun, 0));
-      c.fillStyle = g;
-      c.beginPath(); c.moveTo(sx, sy);
-      c.lineTo(sx + Math.cos(a - wd) * L, sy + Math.sin(a - wd) * L);
-      c.lineTo(sx + Math.cos(a + wd) * L, sy + Math.sin(a + wd) * L);
-      c.fill();
-    }
-    c.globalCompositeOperation = 'source-over';
-  }
+  // the sun's bloom spills over the clouds and the far air; it swells a little with each set
+  drawBloom(c, P.bloom * (0.8 + 0.15 * wind.pressure), 1.7);
   drawPetalLayer(c, 0);
   drawPetalLayer(c, 1);
   // branch on the main plane
-  if (branchCv) {
+  const drawBranch = (cv, a) => {
     const [ox, oy] = branchPivot;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.translate(ox, oy); c.rotate(sway); c.translate(-ox, -oy);
-    c.drawImage(branchCv, 0, 0, stage.w, stage.h);
-  }
+    c.translate(ox, oy); c.rotate(sway + shiver); c.translate(-ox, -oy);
+    c.globalAlpha = a; c.drawImage(cv, 0, 0, stage.w, stage.h); c.globalAlpha = 1;
+  };
+  if (branchPrev) drawBranch(branchPrev, 1 - fa);
+  if (branchCv) drawBranch(branchCv, branchPrev ? fa : 1);
+  // light wraps around the branch where it crosses the sun
+  drawBloom(c, P.bloom * 0.35, 0.6);
   drawPetalLayer(c, 2);
   drawStreaks(c);
   drawPetalLayer(c, 3);
@@ -711,7 +956,7 @@ function draw(c, dt) {
   // soft vignette toward the corners
   c.setTransform(1, 0, 0, 1, 0, 0);
   const vg = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.45, W / 2, H / 2, Math.hypot(W, H) * 0.62);
-  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, rgb(P.skyTop, 0.28 + 0.2 * P.night));
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, rgb(P.vig, 0.3 + 0.15 * P.night));
   c.fillStyle = vg; c.fillRect(0, 0, W, H);
 }
 
@@ -725,7 +970,7 @@ const panel = new RP.Panel({
   onLines: on => { showLines = on; },
   hint: 'Drag across the sky to blow. Tap for a whirl. Keys 1–6 pick a wind.',
 });
-stage.applyScene(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day', true);
+stage.applyScene('gogo', true);
 for (let i = 0; i < 4; i++) sampleGrid(i);
 /* For tools/flow.js: how clumped the petals are, how alike neighbouring layers move,
    and whether the wind is divergence-free. */
@@ -770,7 +1015,7 @@ window.__clump = () => {
   };
   return { vmr: m ? v / m : 0, c01: corr(0, 1), c12: corr(1, 2) };
 };
-window.__render = { get count() { return live; }, get sprites() { return sprites; }, wind, stage, panel };
+window.__render = { get count() { return live; }, get sprites() { return look; }, wind, stage, panel };
 stage.start(dt => { update(dt); panel.tick(dt); }, draw);
 })();
 </script>

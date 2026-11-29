@@ -11,11 +11,12 @@
 <link rel="stylesheet" href="../../shared/panel.css">
 </head>
 <body>
-<div class="rp-stage" id="stage" aria-label="Falling cherry blossom petals. Drag to blow wind, tap to make a whirl."></div>
+<div class="rp-stage" id="stage" aria-label="Cherry blossom petals blowing through the night, lit by lanterns. Drag to blow wind, tap to make a whirl."></div>
 <div class="rp-glow" id="glow"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
 <script src="../../shared/noise.js"></script>
+<script src="../../shared/sakura.js"></script>
 <script src="../../shared/glsl.js"></script>
 <script src="../../shared/wind.js"></script>
 <script src="../../shared/gpgpu.js"></script>
@@ -46,33 +47,43 @@ const PRESETS = [
   { name: 'Blizzard', I: 0.96 },
 ];
 
+/* Scenes (see AESTHETIC.md): one cool dominant, one warm accent, petals always the
+   lightest thing in the frame. uBack is the colour light takes on passing through a
+   petal; uRim lifts the edge of a petal seen edge-on so it never reads as a dark line. */
+const K = RP.Sakura.INK;
 const SCENES = {
-  day: {
-    label: 'Day',
-    sky: 'linear-gradient(180deg, #9dbcd8 0%, #c9d8e6 38%, #f3e6e4 62%, #f3e6e4 100%)',
-    glow: 'radial-gradient(60% 45% at 78% 18%, rgba(255,248,235,0.55), rgba(255,248,235,0) 70%)',
-    fog: '#f3e6e4', ground: '#d8ccc3', groundB: '#c9b9b0',
-    light: [1.0, 0.97, 0.92], ambient: [0.62, 0.6, 0.66], lightDir: [0.45, 0.8, 0.35],
-    fogNear: 14, fogFar: 60,
-    u: { uPale: '#fff6f8', uPink: '#f1a6bf', uDeep: '#d9708f', uBack: [1.0, 0.72, 0.8], uTrail: '#b8607f', uEmit: 0 },
+  yozakura: {
+    label: '夜桜 Night',
+    sky: `linear-gradient(180deg, #0a0e24 0%, ${K.tetsukon} 28%, ${K.kon} 52%, #2c2b54 64%, #2c2b54 100%)`,
+    // lanterns along the far bank, out of focus
+    glow: [[9, 64, 3.5], [17, 63.5, 5], [26, 64.5, 3], [38, 63.8, 4.5], [52, 64.2, 3.5], [63, 63.6, 5.5], [77, 64.3, 3.5], [90, 63.8, 4.5]]
+      .map(([x, y, r]) => `radial-gradient(${r}vmin ${r * 0.8}vmin at ${x}% ${y}%, rgba(255,200,120,0.55), rgba(255,170,90,0.14) 40%, rgba(255,170,90,0) 70%)`)
+      .concat(['radial-gradient(80% 16% at 50% 64%, rgba(255,160,90,0.18), rgba(255,160,90,0) 70%)']).join(','),
+    fog: '#2c2b54', ground: '#1d1e36', groundB: '#131529',
+    // lanterns behind the viewer and low: warm on every face turned toward us, the night cool in the shade
+    light: [1.2, 0.88, 0.62], ambient: [0.15, 0.18, 0.36], lightDir: [0.3, 0.12, 1.0],
+    fogNear: 10, fogFar: 42,
+    u: { uBack: [1.0, 0.6, 0.34], uRim: [0.5, 0.58, 1.0], uTrail: '#ffd6a0', uEmit: 0.07, uFace: 1, dark: 1 },
   },
-  dusk: {
-    label: 'Dusk',
-    sky: 'linear-gradient(180deg, #3a4475 0%, #8a6f99 30%, #e3a19a 55%, #f4c39b 66%, #f4c39b 100%)',
-    glow: 'radial-gradient(55% 40% at 22% 62%, rgba(255,190,140,0.55), rgba(255,190,140,0) 70%)',
-    fog: '#f0b996', ground: '#7a5a5c', groundB: '#5e4448',
-    light: [1.0, 0.72, 0.52], ambient: [0.5, 0.42, 0.58], lightDir: [-0.7, 0.35, 0.3],
+  yugure: {
+    label: '夕暮れ Dusk',
+    sky: `linear-gradient(180deg, ${K.kon} 0%, #4b4f86 26%, #9a86b0 46%, #e2a6a0 60%, ${K.shinonome} 68%, #f6c49c 72%, #b98a86 100%)`,
+    glow: 'radial-gradient(45% 32% at 74% 68%, rgba(255,196,140,0.6), rgba(255,180,130,0) 70%)',
+    fog: '#e9b7a0', ground: '#6f5560', groundB: '#54404c',
+    // the sun is low and behind the petals: most of them are lit through
+    light: [1.0, 0.74, 0.52], ambient: [0.42, 0.4, 0.6], lightDir: [0.55, 0.22, -0.8],
     fogNear: 12, fogFar: 52,
-    u: { uPale: '#ffe9e4', uPink: '#f4a0b4', uDeep: '#cf5f82', uBack: [1.0, 0.6, 0.45], uTrail: '#fff0e6', uEmit: 0.05 },
+    u: { uBack: [1.0, 0.64, 0.4], uRim: [1.0, 0.82, 0.7], uTrail: '#fff0e6', uEmit: 0.03, uFace: 1, dark: 1 },
   },
-  night: {
-    label: 'Night',
-    sky: 'linear-gradient(180deg, #070b19 0%, #121a35 45%, #26304f 66%, #26304f 100%)',
-    glow: 'radial-gradient(28% 22% at 74% 16%, rgba(210,220,255,0.28), rgba(210,220,255,0) 70%)',
-    fog: '#26304f', ground: '#1b2033', groundB: '#141828',
-    light: [0.62, 0.68, 0.9], ambient: [0.22, 0.22, 0.34], lightDir: [0.4, 0.75, -0.3],
-    fogNear: 10, fogFar: 46,
-    u: { uPale: '#f6eef8', uPink: '#e7a2c0', uDeep: '#b76490', uBack: [0.55, 0.6, 0.95], uTrail: '#cdd6ff', uEmit: 0.2 },
+  hanagumori: {
+    label: '花曇り Cloudy',
+    sky: `linear-gradient(180deg, #a9adbd 0%, #c3c5cf 34%, ${K.hanagumori} 60%, #e6e2e3 72%, #e6e2e3 100%)`,
+    glow: 'radial-gradient(70% 40% at 60% 10%, rgba(255,255,255,0.35), rgba(255,255,255,0) 70%)',
+    fog: '#e3dfe1', ground: '#8f8a8a', groundB: '#7b7677',
+    light: [0.95, 0.95, 1.0], ambient: [0.66, 0.66, 0.72], lightDir: [0.2, 1.0, 0.35],
+    fogNear: 14, fogFar: 62,
+    // high key: the petals are lifted out of the grey by a slightly deeper base and rim
+    u: { uBack: [1.0, 0.86, 0.86], uRim: [0.4, 0.42, 0.5], uTrail: '#7d7f92', uEmit: 0, uFace: 0.97, dark: 0 },
   },
 };
 
@@ -104,10 +115,11 @@ const TA = new Float32Array(N * 4), TB = new Float32Array(N * 4), TC = new Float
 for (let i = 0; i < N; i++) {
   const o = i * 4;
   TA[o] = rand(0.55, 1.05); TA[o + 1] = rand(1.6, 4.2); TA[o + 2] = rand(1.6, 3.2); TA[o + 3] = rand(0.35, 0.85);
-  TB[o] = rand(0.25, 0.75); TB[o + 1] = rand(0.15, 1.1) * (Math.random() < 0.5 ? -1 : 1); TB[o + 2] = rand(0.5, 1.4); TB[o + 3] = rand(0.13, 0.23);
+  TB[o] = rand(0.25, 0.75); TB[o + 1] = rand(0.15, 1.1) * (Math.random() < 0.5 ? -1 : 1); TB[o + 2] = rand(0.5, 1.4); TB[o + 3] = 0.18 * Math.exp(rand(-0.35, 0.33));   // 0.7x .. 1.4x
   let ax = rand(-1, 1), ay = rand(-0.4, 0.4), az = rand(-1, 1); const n = Math.hypot(ax, ay, az) || 1;
   TC[o] = ax / n; TC[o + 1] = ay / n; TC[o + 2] = az / n; TC[o + 3] = Math.pow(Math.random(), 1.3);
-  TD[o] = rand(-0.35, 0.35);
+  TD[o] = rand(-0.35, 0.35); TD[o + 1] = RP.Sakura.pickTint(); TD[o + 2] = Math.random() < 0.18 ? 1 : 0; // tint, slim
+  TD[o + 3] = rand(-1, 1);   // which lobe is fuller
 }
 const initPos = new Float32Array(N * 4);
 for (let i = 0; i < N; i++) initPos[i * 4 + 3] = -1;
@@ -117,13 +129,15 @@ const simUniforms = Object.assign({
   tTC: { value: RP.GPGPU.dataTexture(TC, SIZE, SIZE) }, tTD: { value: RP.GPGPU.dataTexture(TD, SIZE, SIZE) },
   uDt: { value: 0.016 }, uI: { value: startI }, uFrame: { value: 0 }, uAnywhere: { value: 1 },
   uTexSize: { value: SIZE }, uTarget: { value: 0 },
+  uSpawn: { value: 4 }, uRibbon: { value: 0 }, uSrc: { value: new THREE.Vector3(0.6, 0, 0.15) },
   uBoxX: { value: new THREE.Vector2(-BOX.W, BOX.W) }, uBoxZ: { value: new THREE.Vector2(BOX.Z0, BOX.Z1) }, uMargin: { value: BOX.M },
 }, wind.uniforms);
 
 const SIM = /* glsl */ `
 precision highp float; precision highp int;
 uniform sampler2D tPos, tVel, tRot, tAux, tTA, tTB, tTC, tTD;
-uniform float uDt, uI, uFrame, uAnywhere, uTexSize, uMargin;
+uniform float uDt, uI, uFrame, uAnywhere, uTexSize, uMargin, uSpawn, uRibbon;
+uniform vec3 uSrc;   // where this set's petals come loose: height 0..1, depth -1..1, spread
 uniform int uTarget;
 uniform vec2 uBoxX, uBoxZ;
 in vec2 vUv;
@@ -135,6 +149,8 @@ ${RP.glsl.noise}
 ${RP.glsl.wind}
 ${RP.glsl.rng}
 
+float gauss() { return (rnd() + rnd() + rnd() - 1.5) * 2.0; }
+
 void spawn(inout vec4 P, inout vec4 V, inout vec4 R, inout vec4 A, float fall, bool anywhere) {
   P.w = 0.0;
   R = vec4(rr(0.0, 6.283), rr(0.0, 6.283), rr(0.0, 6.283), anywhere ? 1.0 : 0.0);
@@ -142,13 +158,20 @@ void spawn(inout vec4 P, inout vec4 V, inout vec4 R, inout vec4 A, float fall, b
   vec2 d = uDir;
   if (anywhere) {
     P.xyz = vec3(rr(uBoxX.x, uBoxX.y), rr(0.3, uH), rr(uBoxZ.x, uBoxZ.y));
-  } else if (rnd() < clamp((uBase - 0.8) / 5.0, 0.0, 0.88)) {
-    // enter through the upwind faces of the box
+  } else if (rnd() < uRibbon || rnd() < clamp((uBase - 0.8) / 5.0, 0.0, 0.88)) {
+    // enter through the upwind faces of the box; in a set, many as one streamer from
+    // the branch the gust is shaking (uSrc), so the surge arrives carrying them
     float x = rr(uBoxX.x, uBoxX.y), z = rr(uBoxZ.x, uBoxZ.y);
+    bool rib = rnd() < uRibbon;
+    if (rib) {
+      float zr = uBoxZ.y - uBoxZ.x;
+      z = clamp(mix(uBoxZ.x, uBoxZ.y, 0.5 + 0.5 * uSrc.y) + gauss() * uSrc.z * zr * 0.5, uBoxZ.x, uBoxZ.y);
+    }
     float tx = d.x > 1e-3 ? (x - uBoxX.x) / d.x : (d.x < -1e-3 ? (uBoxX.y - x) / -d.x : 1e9);
     float tz = d.y > 1e-3 ? (z - uBoxZ.x) / d.y : (d.y < -1e-3 ? (uBoxZ.y - z) / -d.y : 1e9);
     float t = min(tx, tz) + rr(0.5, 3.0);
-    P.xyz = vec3(x - d.x * t, rr(0.4, uH + 1.0), z - d.y * t);
+    float y = rib ? clamp(uSrc.x * uH + gauss() * uSrc.z * uH, 0.4, uH + 1.0) : rr(0.4, uH + 1.0);
+    P.xyz = vec3(x - d.x * t, y, z - d.y * t);
   } else {
     float sh = min(uMargin - 0.5, uBase * 1.2);
     P.xyz = vec3(rr(uBoxX.x, uBoxX.y) - d.x * sh, uH + rr(0.0, 2.0), rr(uBoxZ.x, uBoxZ.y) - d.y * sh);
@@ -171,7 +194,8 @@ void main() {
   float calm = 1.0 - 0.55 * uI;
 
   if (P.w < -0.5) {
-    if (alive) {
+    // petals come loose as fast as the breath sheds them: few in a lull, a burst in a set
+    if (alive && (uAnywhere > 0.5 || rnd() < 1.0 - exp(-dt * uSpawn))) {
       bool any = uAnywhere > 0.5;
       spawn(P, V, R, A, TA.x, any);
       if (any && idx >= ${TRAIL_N} && rnd() < 0.18) { // opening frame: some already resting
@@ -200,7 +224,7 @@ void main() {
       P.y = 0.012 + rnd() * 0.01; P.w = rr(9.0, 24.0); V = vec4(0.0);
     } else if (P.x < uBoxX.x - uMargin - 4.0 || P.x > uBoxX.y + uMargin + 4.0 ||
                P.z < uBoxZ.x - uMargin - 4.0 || P.z > uBoxZ.y + uMargin || P.y > uH + 8.0) {
-      if (alive) spawn(P, V, R, A, TA.x, false); else { P.w = -1.0; R.w = 0.0; }
+      P.w = -1.0; R.w = 0.0;   // waits to come loose again
     }
   } else {
     // ---------- resting on the ground ----------
@@ -218,7 +242,7 @@ void main() {
       A.y += (1.0 - A.y) * (1.0 - exp(-dt * 10.0));
       if (P.w < 1.5) R.w = max(0.0, P.w / 1.5);
       if (P.w <= 0.0) {
-        if (alive) spawn(P, V, R, A, TA.x, false); else { P.w = -1.0; R.w = 0.0; }
+        P.w = -1.0; R.w = 0.0;   // waits to come loose again
       }
     }
   }
@@ -230,19 +254,15 @@ const sim = new RP.GPGPU(stage.renderer, SIZE, SIZE, ['tPos', 'tVel', 'tRot', 't
   [initPos, new Float32Array(N * 4), new Float32Array(N * 4), new Float32Array(N * 4)]);
 
 /* ------------------------------------------------------------------ */
-/* Petal mesh: broad notched tip, narrow claw (curled in the shader)   */
+/* Petal mesh: Somei-Yoshino outline, shallow V tip (curled in the shader) */
 /* ------------------------------------------------------------------ */
 function petalGeometry() {
-  const NU = 7, NV = 9, pos = [], uv = [], idx = [];
+  const NU = 8, NV = 10, pos = [], uv = [], idx = [];
   for (let j = 0; j <= NV; j++) {
-    const v = j / NV;
-    let w = Math.pow(Math.sin(Math.PI * 0.5 * Math.min(1, v / 0.72)), 0.85) * 0.44;
-    if (v > 0.72) w *= 1 - 0.32 * Math.pow((v - 0.72) / 0.28, 2);
-    w = Math.max(w, 0.035);
+    const v = j / NV, w = RP.Sakura.halfWidth(v);
     for (let i = 0; i <= NU; i++) {
       const u = (i / NU) * 2 - 1;
-      const notch = 0.15 * Math.pow(1 - Math.abs(u), 1.6) * Math.pow(v, 10);
-      pos.push(u * w, v - notch - 0.5, 0);           // flat; the vertex shader curls it
+      pos.push(u * w, v - RP.Sakura.notch(u) * Math.pow(v, 6) - 0.5, 0);   // flat; the vertex shader curls it
       uv.push(u, v);
     }
   }
@@ -263,30 +283,39 @@ for (let i = 0; i < N; i++) { const r = refOf(i); refs[i * 2] = r[0]; refs[i * 2
 petalGeo.setAttribute('aRef', new THREE.InstancedBufferAttribute(refs, 2));
 petalGeo.instanceCount = 0;
 
+// per-tint face and blush (RP.Sakura.TINTS), fixed across scenes: the light changes, the petal doesn't
+const tintFace = RP.Sakura.TINTS.map(t => new THREE.Color().fromArray(RP.Sakura.lin(t.face)));
+const tintBlush = RP.Sakura.TINTS.map(t => new THREE.Color().fromArray(RP.Sakura.lin(t.blush)));
+
 const renderUniforms = Object.assign({
   tPos: { value: null }, tRot: { value: null }, tAux: { value: null },
-  tTA: simUniforms.tTA, tTB: simUniforms.tTB, tTC: simUniforms.tTC,
+  tTA: simUniforms.tTA, tTB: simUniforms.tTB, tTC: simUniforms.tTC, tTD: simUniforms.tTD,
   uCalm: { value: 1 },
   uHalfH: { value: 400 },   // drawing-buffer height / 2, for petal size in pixels
+  uTexSize: { value: SIZE },
+  uTintF: { value: tintFace }, uTintB: { value: tintBlush },
+  uFleck: { value: new THREE.Color().fromArray(RP.Sakura.lin(RP.Sakura.INK.karakurenai)) },
 }, U);
 
-const petalMat = new THREE.ShaderMaterial({
-  uniforms: renderUniforms,
-  side: THREE.DoubleSide,
-  transparent: true,       // only petals smaller than a couple of pixels fade; the rest stay opaque
-  premultipliedAlpha: true,
-  vertexShader: /* glsl */ `
+/* One in BOKEH_EVERY petals is drawn as if it passed just in front of the lens: moved
+   along its line of sight to 2–4 units from the camera (same place on screen, much
+   larger) and out of focus. They give the frame a foreground without simulating one. */
+const BOKEH_EVERY = 240;
+const petalVS = bokeh => /* glsl */ `
     attribute vec2 aUV;
     attribute vec2 aRef;
-    uniform sampler2D tPos, tRot, tAux, tTA, tTB, tTC;
-    uniform float uCalm, uHalfH;
-    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth; varying float vPx; varying float vCover;
+    uniform sampler2D tPos, tRot, tAux, tTA, tTB, tTC, tTD;
+    uniform float uCalm, uHalfH, uTexSize;
+    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vDepth; varying float vPx; varying float vCover;
+    varying float vBlur; varying float vTint;
     ${RP.glsl.quat}
     void main() {
       vec4 P = texture2D(tPos, aRef);
-      if (P.w < -0.5) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
+      float idx = floor(aRef.y * uTexSize) * uTexSize + floor(aRef.x * uTexSize);
+      bool near = mod(idx, ${BOKEH_EVERY}.0) == 7.0;
+      if (P.w < -0.5 || near != ${bokeh}) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
       vec4 R = texture2D(tRot, aRef), A = texture2D(tAux, aRef);
-      vec4 TA = texture2D(tTA, aRef), TB = texture2D(tTB, aRef), TC = texture2D(tTC, aRef);
+      vec4 TA = texture2D(tTA, aRef), TB = texture2D(tTB, aRef), TC = texture2D(tTC, aRef), TD = texture2D(tTD, aRef);
 
       // heading · pendulum swing · tumble · lie flat
       const vec4 qB = vec4(-0.70710678, 0.0, 0.0, 0.70710678);
@@ -299,67 +328,111 @@ const petalMat = new THREE.ShaderMaterial({
       // Curl, a height field over the flat petal (x across, s = 0 claw .. 1 tip):
       //   z = cx·x² + cy·s² + tw·x·s
       // cx cups it across, cy bends it along its length, tw twists it a little.
-      // Each petal has its own amounts; wind pressure (b) bends it along its
-      // length and opens the cup, but never flat, so it never vanishes edge-on.
-      // The normal is the height field's own, so light rolls across the curve.
+      // Wind pressure (b) bends it along its length and opens the cup, never flat.
       float b = A.x;
       float h1 = fract(sin(dot(aRef, vec2(127.1, 311.7))) * 43758.5453);
       float h2 = fract(sin(dot(aRef, vec2(269.5, 183.3))) * 43758.5453);
       float h3 = fract(sin(dot(aRef, vec2(419.2, 371.9))) * 43758.5453);
-      float cx = max(0.5 + 0.5 * h1 - 0.9 * b, 0.3);
+      float cx = max(0.6 + 0.6 * h1 - 0.9 * b, 0.35);
       float cy = 0.04 + 0.1 * h2 + 0.42 * b;
       float tw = (h3 - 0.5) * 0.26;
       vec3 p = position;
+      // no two petals alike: one lobe fuller, some slimmer (outer whorl)
+      p.x *= (1.0 + 0.09 * TD.w * sign(p.x)) * (TD.z > 0.5 ? 0.8 : 1.0);
       float s = p.y + 0.5;
       p.z = cx * p.x * p.x + cy * s * s + tw * p.x * s - 0.06;
       p.y -= b * 0.08 * s * s;
       vec3 n = vec3(-(2.0 * cx * p.x + tw * s), -(2.0 * cy * s + tw * p.x), 1.0);
 
+      vec3 c = P.xyz;
+      float scale = TB.w * R.w;
+      if (${bokeh}) {
+        // slide along the line of sight to just in front of the lens
+        vec3 ray = P.xyz - cameraPosition;
+        float d0 = length(ray), d1 = 2.0 + 2.0 * h2;
+        c = cameraPosition + ray * (d1 / d0);
+        scale *= 1.4;
+      }
       // a petal smaller than MINPX on screen is drawn at MINPX and faded to match,
       // so far petals don't blink as they cross the pixel grid
       const float MINPX = 2.5;
-      float zc = -(viewMatrix * vec4(P.xyz, 1.0)).z;
-      float px = TB.w * R.w * projectionMatrix[1][1] * uHalfH / max(zc, 0.1);
+      float zc = -(viewMatrix * vec4(c, 1.0)).z;
+      float px = scale * projectionMatrix[1][1] * uHalfH / max(zc, 0.1);
       float grow = max(1.0, MINPX / max(px, 0.01));
       vPx = px * grow; vCover = pow(1.0 / grow, 1.5);
-      vec3 wp = qrot(q, p * TB.w * R.w * grow) + P.xyz;
+      vBlur = ${bokeh} ? 0.55 : 0.0;
+      vec3 wp = qrot(q, p * scale * grow * (1.0 + vBlur * 0.35)) + c;
       vN = qrot(q, n);
       vV = cameraPosition - wp;
-      vUV = aUV; vTint = TC.w;
+      vUV = aUV; vTint = TD.y;
       vec4 mv = viewMatrix * vec4(wp, 1.0);
       vDepth = -mv.z;
       gl_Position = projectionMatrix * mv;
-    }`,
-  fragmentShader: /* glsl */ `
-    uniform vec3 uLightDir, uLight, uAmbient, uPale, uPink, uDeep, uBack, uFog;
-    uniform float uFogNear, uFogFar, uEmit;
-    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth; varying float vPx; varying float vCover;
+    }`;
+
+const petalFS = /* glsl */ `
+    uniform vec3 uLightDir, uLight, uAmbient, uBack, uRim, uFog, uFleck;
+    uniform vec3 uTintF[4], uTintB[4];
+    uniform float uFogNear, uFogFar, uEmit, uFace;
+    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vDepth; varying float vPx; varying float vCover;
+    varying float vBlur; varying float vTint;
     void main() {
       vec3 n = normalize(vN);
       if (!gl_FrontFacing) n = -n;
       vec3 v = normalize(vV);
       vec3 L = normalize(uLightDir);
-      // pale body, blush toward the claw and the notch, per-petal tint
-      float blush = 0.55 * (1.0 - smoothstep(0.0, 0.45, vUV.y)) + 0.35 * smoothstep(0.86, 1.0, vUV.y) * (1.0 - abs(vUV.x));
-      vec3 col = mix(mix(uPale, uPink, 0.25 + 0.6 * vTint), uDeep, blush * (0.5 + 0.5 * vTint));
-      // veins fade out where they'd be finer than about two pixels (they'd shimmer)
-      float vf = 22.0 / (0.3 + vUV.y);
+      int ti = int(vTint + 0.5);
+      vec3 face = uTintF[0], blushC = uTintB[0];
+      if (ti == 1) { face = uTintF[1]; blushC = uTintB[1]; }
+      else if (ti == 2) { face = uTintF[2]; blushC = uTintB[2]; }
+      else if (ti == 3) { face = uTintF[3]; blushC = uTintB[3]; }
+      // colour lives at the base: a blush from the claw, a crimson fleck right at it
+      float blush = 1.0 - smoothstep(0.0, 0.5, vUV.y);
+      vec3 col = mix(face * uFace, blushC, blush * blush * 0.9);
+      col = mix(col, uFleck, (1.0 - smoothstep(0.0, 0.12, vUV.y)) * (1.0 - smoothstep(0.0, 0.5, abs(vUV.x))) * 0.55);
+      // veins fan to the tip; they fade out where they'd be finer than about two pixels
+      float vf = 18.0 / (0.25 + vUV.y);
       float vein = 0.5 + 0.5 * cos(vUV.x * vf);
       float vfade = 1.0 - smoothstep(0.08, 0.25, fwidth(vUV.x) * vf / 6.2832);
-      col *= 1.0 - 0.035 * vein * vfade * smoothstep(0.1, 0.6, vUV.y);
+      col = mix(col, blushC, 0.14 * vein * vfade * smoothstep(0.15, 0.7, vUV.y));
       float ndl = dot(n, L);
       float diff = max(ndl, 0.0) * 0.8 + 0.2;
-      float back = max(-ndl, 0.0) * (0.55 + 0.45 * max(dot(-v, L), 0.0));  // light through the petal
+      // a petal is thin: light behind it comes through, warm
+      float back = max(-ndl, 0.0) * (0.45 + 0.55 * pow(max(dot(-v, L), 0.0), 2.0));
       // the glint is broad on small petals, sharp only when there are pixels to hold it
       float sharp = mix(6.0, 28.0, smoothstep(12.0, 60.0, vPx));
-      float sheen = pow(max(dot(n, normalize(L + v)), 0.0), sharp) * 0.18 * mix(0.5, 1.0, smoothstep(12.0, 60.0, vPx));
-      vec3 lit = col * (uAmbient + uLight * diff) + col * uBack * back * 0.85 + uLight * sheen + col * uEmit;
-      gl_FragColor = vec4(mix(lit, uFog, smoothstep(uFogNear, uFogFar, vDepth)) * vCover, vCover);
-    }`,
+      float sheen = pow(max(dot(n, normalize(L + v)), 0.0), sharp) * 0.16 * mix(0.5, 1.0, smoothstep(12.0, 60.0, vPx));
+      // edge-on: a lit rim, never a dark line
+      float rim = pow(1.0 - abs(dot(n, v)), 3.0);
+      vec3 lit = col * (uAmbient + uLight * diff) + col * uBack * back + uLight * sheen + col * uEmit + uRim * rim * 0.35;
+      lit = mix(lit, uFog, smoothstep(uFogNear, uFogFar, vDepth));
+      // out of focus: a soft edge all round (distance to the outline in petal space)
+      float a = vCover;
+      if (vBlur > 0.0) {
+        float e = min(min(1.0 - abs(vUV.x), vUV.y * 2.5), (1.0 - vUV.y) * 3.0);
+        a *= smoothstep(0.0, vBlur, e) * 0.75;
+      }
+      gl_FragColor = vec4(lit * a, a);
+    }`;
+
+const petalMat = new THREE.ShaderMaterial({
+  uniforms: renderUniforms, side: THREE.DoubleSide,
+  transparent: true,       // only petals smaller than a couple of pixels fade; the rest stay opaque
+  premultipliedAlpha: true,
+  vertexShader: petalVS(false), fragmentShader: petalFS,
 });
 const petals = new THREE.Mesh(petalGeo, petalMat);
 petals.frustumCulled = false;
 stage.scene.add(petals);
+// the out-of-focus few, drawn last without writing depth, so their soft edges blend over everything
+const bokehMat = new THREE.ShaderMaterial({
+  uniforms: renderUniforms, side: THREE.DoubleSide, transparent: true, premultipliedAlpha: true, depthWrite: false,
+  vertexShader: petalVS(true), fragmentShader: petalFS,
+});
+const bokehPetals = new THREE.Mesh(petalGeo, bokehMat);
+bokehPetals.frustumCulled = false;
+bokehPetals.renderOrder = 2;
+stage.scene.add(bokehPetals);
 
 /* ------------------------------------------------------------------ */
 /* Wind lines: a ring buffer of recent positions for TRAIL_N petals     */
@@ -442,8 +515,9 @@ const panel = new RP.Panel({
   onDensity: v => { density = v; },
   onLines: on => { linesOn = on; },
 });
-// opens at dusk with the wind wandering on its own
-stage.applyScene('dusk', true);
+// opens at night under the lanterns, with the wind wandering on its own
+stage.onScene(k => { document.documentElement.dataset.theme = SCENES[k].u.dark ? 'dark' : 'light'; });
+stage.applyScene('yozakura', true);
 panel.setDrift(true);
 
 function bindTextures() {
@@ -458,6 +532,10 @@ stage.start(dt => {
   simUniforms.uI.value = wind.I;
   simUniforms.uFrame.value = ++frameNo;
   simUniforms.uTarget.value = target;
+  // the breath: how fast waiting petals come loose, and whether they come as a streamer
+  simUniforms.uSpawn.value = 0.08 + 3.2 * wind.shed * wind.shed;
+  simUniforms.uRibbon.value = wind.ribbon * 0.85;
+  simUniforms.uSrc.value.set(wind.source.y, wind.source.z, wind.source.spread);
   sim.step();
   simUniforms.uAnywhere.value = 0;
   bindTextures();

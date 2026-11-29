@@ -1,29 +1,29 @@
 /* Shared shell for full-bleed renders: stage, glow, and the wind control card.
    Renders may override the tokens on :root. */
 :root {
-  --rp-bg: #f3e6e4;
-  --rp-panel: rgba(255, 249, 250, 0.74);
-  --rp-edge: rgba(120, 70, 90, 0.14);
-  --rp-ink: #3a2830;
-  --rp-muted: #7f6670;
-  --rp-accent: #c94f7c;
-  --rp-accent-soft: rgba(201, 79, 124, 0.14);
-  --rp-track: rgba(58, 40, 48, 0.14);
+  --rp-bg: #f4efe4;
+  --rp-panel: rgba(251, 248, 241, 0.76);
+  --rp-edge: rgba(35, 40, 70, 0.14);
+  --rp-ink: #23202a;
+  --rp-muted: #6c6670;
+  --rp-accent: #1d5a7e;   /* 藍: pink belongs to the petals */
+  --rp-accent-soft: rgba(29, 90, 126, 0.13);
+  --rp-track: rgba(35, 32, 42, 0.14);
   --rp-display: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
   --rp-body: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, -apple-system, sans-serif;
   --rp-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --rp-bg: #0e1426; --rp-panel: rgba(18, 16, 28, 0.66); --rp-edge: rgba(255, 210, 225, 0.12);
-    --rp-ink: #f4e9ee; --rp-muted: #ab97a2; --rp-accent: #f39aba; --rp-accent-soft: rgba(243, 154, 186, 0.16);
-    --rp-track: rgba(255, 235, 242, 0.16); color-scheme: dark;
+    --rp-bg: #12162c; --rp-panel: rgba(16, 19, 38, 0.66); --rp-edge: rgba(200, 215, 255, 0.13);
+    --rp-ink: #f1ece6; --rp-muted: #a39fae; --rp-accent: #8fbfe0; --rp-accent-soft: rgba(143, 191, 224, 0.16);
+    --rp-track: rgba(230, 236, 255, 0.16); color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --rp-bg: #0e1426; --rp-panel: rgba(18, 16, 28, 0.66); --rp-edge: rgba(255, 210, 225, 0.12);
-  --rp-ink: #f4e9ee; --rp-muted: #ab97a2; --rp-accent: #f39aba; --rp-accent-soft: rgba(243, 154, 186, 0.16);
-  --rp-track: rgba(255, 235, 242, 0.16); color-scheme: dark;
+  --rp-bg: #12162c; --rp-panel: rgba(16, 19, 38, 0.66); --rp-edge: rgba(200, 215, 255, 0.13);
+  --rp-ink: #f1ece6; --rp-muted: #a39fae; --rp-accent: #8fbfe0; --rp-accent-soft: rgba(143, 191, 224, 0.16);
+  --rp-track: rgba(230, 236, 255, 0.16); color-scheme: dark;
 }
 html, body { height: 100%; }
 body { margin: 0; background: var(--rp-bg); color: var(--rp-ink); font-family: var(--rp-body); overflow: hidden; }
