@@ -267,17 +267,20 @@ const renderUniforms = Object.assign({
   tPos: { value: null }, tRot: { value: null }, tAux: { value: null },
   tTA: simUniforms.tTA, tTB: simUniforms.tTB, tTC: simUniforms.tTC,
   uCalm: { value: 1 },
+  uHalfH: { value: 400 },   // drawing-buffer height / 2, for petal size in pixels
 }, U);
 
 const petalMat = new THREE.ShaderMaterial({
   uniforms: renderUniforms,
   side: THREE.DoubleSide,
+  transparent: true,       // only petals smaller than a couple of pixels fade; the rest stay opaque
+  premultipliedAlpha: true,
   vertexShader: /* glsl */ `
     attribute vec2 aUV;
     attribute vec2 aRef;
     uniform sampler2D tPos, tRot, tAux, tTA, tTB, tTC;
-    uniform float uCalm;
-    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth;
+    uniform float uCalm, uHalfH;
+    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth; varying float vPx; varying float vCover;
     ${RP.glsl.quat}
     void main() {
       vec4 P = texture2D(tPos, aRef);
@@ -312,7 +315,14 @@ const petalMat = new THREE.ShaderMaterial({
       p.y -= b * 0.08 * s * s;
       vec3 n = vec3(-(2.0 * cx * p.x + tw * s), -(2.0 * cy * s + tw * p.x), 1.0);
 
-      vec3 wp = qrot(q, p * TB.w * R.w) + P.xyz;
+      // a petal smaller than MINPX on screen is drawn at MINPX and faded to match,
+      // so far petals don't blink as they cross the pixel grid
+      const float MINPX = 2.5;
+      float zc = -(viewMatrix * vec4(P.xyz, 1.0)).z;
+      float px = TB.w * R.w * projectionMatrix[1][1] * uHalfH / max(zc, 0.1);
+      float grow = max(1.0, MINPX / max(px, 0.01));
+      vPx = px * grow; vCover = pow(1.0 / grow, 1.5);
+      vec3 wp = qrot(q, p * TB.w * R.w * grow) + P.xyz;
       vN = qrot(q, n);
       vV = cameraPosition - wp;
       vUV = aUV; vTint = TC.w;
@@ -323,7 +333,7 @@ const petalMat = new THREE.ShaderMaterial({
   fragmentShader: /* glsl */ `
     uniform vec3 uLightDir, uLight, uAmbient, uPale, uPink, uDeep, uBack, uFog;
     uniform float uFogNear, uFogFar, uEmit;
-    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth;
+    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth; varying float vPx; varying float vCover;
     void main() {
       vec3 n = normalize(vN);
       if (!gl_FrontFacing) n = -n;
@@ -332,14 +342,19 @@ const petalMat = new THREE.ShaderMaterial({
       // pale body, blush toward the claw and the notch, per-petal tint
       float blush = 0.55 * (1.0 - smoothstep(0.0, 0.45, vUV.y)) + 0.35 * smoothstep(0.86, 1.0, vUV.y) * (1.0 - abs(vUV.x));
       vec3 col = mix(mix(uPale, uPink, 0.25 + 0.6 * vTint), uDeep, blush * (0.5 + 0.5 * vTint));
-      float vein = 0.5 + 0.5 * cos(vUV.x * 22.0 / (0.3 + vUV.y));
-      col *= 1.0 - 0.035 * vein * smoothstep(0.1, 0.6, vUV.y);
+      // veins fade out where they'd be finer than about two pixels (they'd shimmer)
+      float vf = 22.0 / (0.3 + vUV.y);
+      float vein = 0.5 + 0.5 * cos(vUV.x * vf);
+      float vfade = 1.0 - smoothstep(0.08, 0.25, fwidth(vUV.x) * vf / 6.2832);
+      col *= 1.0 - 0.035 * vein * vfade * smoothstep(0.1, 0.6, vUV.y);
       float ndl = dot(n, L);
       float diff = max(ndl, 0.0) * 0.8 + 0.2;
       float back = max(-ndl, 0.0) * (0.55 + 0.45 * max(dot(-v, L), 0.0));  // light through the petal
-      float sheen = pow(max(dot(n, normalize(L + v)), 0.0), 28.0) * 0.18;
+      // the glint is broad on small petals, sharp only when there are pixels to hold it
+      float sharp = mix(6.0, 28.0, smoothstep(12.0, 60.0, vPx));
+      float sheen = pow(max(dot(n, normalize(L + v)), 0.0), sharp) * 0.18 * mix(0.5, 1.0, smoothstep(12.0, 60.0, vPx));
       vec3 lit = col * (uAmbient + uLight * diff) + col * uBack * back * 0.85 + uLight * sheen + col * uEmit;
-      gl_FragColor = vec4(mix(lit, uFog, smoothstep(uFogNear, uFogFar, vDepth)), 1.0);
+      gl_FragColor = vec4(mix(lit, uFog, smoothstep(uFogNear, uFogFar, vDepth)) * vCover, vCover);
     }`,
 });
 const petals = new THREE.Mesh(petalGeo, petalMat);
@@ -448,6 +463,7 @@ stage.start(dt => {
   drawCount = Math.max(target, Math.round(drawCount - (drawCount - target) * Math.min(1, dt * 0.05)));
   petalGeo.instanceCount = drawCount;
   renderUniforms.uCalm.value = 1 - 0.55 * wind.I;
+  renderUniforms.uHalfH.value = stage.renderer.domElement.height / 2;
 
   trailAcc += dt;
   if (trailAcc >= 1 / 24) {
