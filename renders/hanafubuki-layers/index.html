@@ -278,7 +278,7 @@ function spawn(i, anywhere) {
   fall[i] = rand(0.5, 0.85) * (leaf ? 1.15 : 1);
   size[i] = 1 + 0.6 * (Math.random() * 4 / 3 - 2 / 3);
   air[i] = 0;
-  curlRest[i] = rand(0, 0.5); curl[i] = curlRest[i];
+  curlRest[i] = rand(0.3, 0.8); curl[i] = curlRest[i];
   alive[i] = 1; live++;
 }
 

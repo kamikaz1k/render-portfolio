@@ -202,7 +202,7 @@ function buildSprites() {
   sprites = LAYERS.map(L => TINTS.map(t => [0, 1].map(face => CURLS.map(k => {
     const len = PETAL_LEN * L.s * stage.unit * dpr;
     const pad = Math.ceil(L.blur * dpr * 2.2 + 2);
-    const w = Math.ceil(len * 0.66) + pad * 2, h = Math.ceil(len) + pad * 2;
+    const w = Math.ceil(len * 0.95) + pad * 2, h = Math.ceil(len) + pad * 2;
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const c = cv.getContext('2d');
     if (L.blur) c.filter = `blur(${(L.blur * dpr).toFixed(1)}px)`;
@@ -479,7 +479,7 @@ function spawn(i, anywhere) {
   ph[i] = rand(0, TAU); phF[i] = rand(1.6, 2.8); swA[i] = rand(0.5, 1.0); glide[i] = rand(0.35, 0.8);
   fall[i] = rand(0.5, 0.85); resp[i] = rand(2.6, 6.0); size[i] = rand(0.8, 1.2); air[i] = 0;
   const r = Math.random(); tint[i] = r < 0.3 ? 0 : r < 0.82 ? 1 : 2;
-  curlRest[i] = rand(0, 0.5); curl[i] = curlRest[i];
+  curlRest[i] = rand(0.3, 0.8); curl[i] = curlRest[i];
   alive[i] = 1; live++;
 }
 function blossomWorld(b, s) {

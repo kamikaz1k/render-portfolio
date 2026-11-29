@@ -9,22 +9,48 @@
    shape(c) builds the petal's path in its own units, tip at tipY, base at baseY.
    paintFront(c, path) and paintBack(c, path) paint one side, given a function that
    rebuilds the path; they own their fill, clip and stroke. Call with the canvas
-   already scaled to petal units. */
+   already scaled to petal units, petal upright (its length along canvas y).
+
+   A curled petal is also bowed: drawn flat on a scratch canvas, then copied back
+   one pixel row at a time, each row shifted sideways along an arc, so its outline
+   bends like a cupped petal seen at an angle. Leave room in the sprite for
+   about 0.16 x length of sideways bow. */
 (function () {
   'use strict';
   const RP = (window.RP = window.RP || {});
   const CURLS = [0, 0.34, 0.67, 1];
 
+  let scratch = null;
   function curlPetal(c, shape, k, tipY, baseY, paintFront, paintBack, o = {}) {
+    const bow = (o.bow ?? 0.16) * k;
+    if (bow < 0.002) return drawCurl(c, shape, k, tipY, baseY, paintFront, paintBack, o);
+    const W = c.canvas.width, H = c.canvas.height, T = c.getTransform();
+    scratch = scratch || document.createElement('canvas');
+    scratch.width = W; scratch.height = H;
+    const t = scratch.getContext('2d');
+    t.clearRect(0, 0, W, H); t.setTransform(T); t.filter = c.filter;
+    drawCurl(t, shape, k, tipY, baseY, paintFront, paintBack, o);
+    const len = baseY - tipY, filter = c.filter;
+    c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.filter = 'none';
+    for (let y = 0; y < H; y++) {
+      const v = Math.min(1, Math.max(0, ((y + 0.5 - T.f) / T.d - tipY) / len));
+      const dx = bow * len * T.a * 4 * v * (1 - v);
+      c.drawImage(scratch, 0, y, W, 1, dx, y, W, 1);
+    }
+    c.restore(); c.filter = filter;
+  }
+
+  function drawCurl(c, shape, k, tipY, baseY, paintFront, paintBack, o = {}) {
     const len = baseY - tipY;
-    const fold = (o.fold ?? 0.36) * k * len;        // how much of the tip folds back
+    const fold = (o.fold ?? 0.3) * k * len;        // how much of the tip folds back
     const yf = tipY + fold;
     const path = () => shape(c);
     c.save();
-    c.scale(1 - (o.narrow ?? 0.26) * k, 1);
+    c.scale(1 - (o.narrow ?? 0.3) * k, 1);
 
     // the body, below the fold; the fold's edge is rounded, a rolled-over lip
-    const lip = () => { c.beginPath(); c.moveTo(-3, baseY + 3); c.lineTo(-3, yf); c.quadraticCurveTo(0, yf - fold * 1.3, 3, yf); c.lineTo(3, baseY + 3); c.closePath(); };
+    const hw = 0.3 * len, arc = () => c.ellipse(0, yf, hw, fold * 0.45, 0, Math.PI, 2 * Math.PI);
+    const lip = () => { c.beginPath(); c.moveTo(-3, baseY + 3); c.lineTo(-3, yf); c.lineTo(-hw, yf); arc(); c.lineTo(3, yf); c.lineTo(3, baseY + 3); c.closePath(); };
     c.save();
     lip(); c.clip();
     paintFront(c, path);
@@ -38,6 +64,15 @@
       c.fillStyle = g;
       c.save(); c.translate(0.08 * len, mid); c.scale(0.55, 1); c.translate(-0.08 * len, -mid);
       c.fillRect(-3, tipY - 1, 6, len + 2); c.restore();
+      // rounded across its width: lit on one side, shaded toward the other edge
+      const rw = 0.32 * len, gx = c.createLinearGradient(-rw, 0, rw, 0);
+      gx.addColorStop(0, `rgba(255,255,255,${(0.3 * k).toFixed(3)})`);
+      gx.addColorStop(0.4, 'rgba(255,255,255,0)');
+      gx.addColorStop(1, `rgba(${o.hollow || '90,20,50'},${(0.38 * k).toFixed(3)})`);
+      c.fillStyle = gx; c.fillRect(-3, tipY - 1, 6, len + 2);
+      // the midrib, following the cup
+      c.beginPath(); c.moveTo(0, baseY); c.quadraticCurveTo(0.1 * len * k, (yf + baseY) / 2, 0.02 * len, yf + 0.05 * len);
+      c.lineWidth = 0.025 * len; c.strokeStyle = `rgba(${o.hollow || '90,20,50'},${(0.28 * k).toFixed(3)})`; c.stroke();
       path();
       c.lineWidth = 0.09 * len * k; c.strokeStyle = `rgba(255,255,255,${(0.32 * k).toFixed(3)})`; c.stroke();
       c.restore();
@@ -62,7 +97,7 @@
       c.restore();
       // the crease along the rolled lip
       c.save(); path(); c.clip();
-      c.beginPath(); c.moveTo(-3, yf); c.quadraticCurveTo(0, yf - fold * 1.3, 3, yf);
+      c.beginPath(); arc();
       c.lineWidth = 0.035 * len; c.strokeStyle = `rgba(${o.hollow || '90,20,50'},${(0.25 + 0.3 * k).toFixed(3)})`; c.stroke();
       c.restore();
     }
