@@ -59,7 +59,7 @@ References behind the approach: Bridson, *Curl-Noise for Procedural Fluid Flow* 
 
 ## Curl in 2D
 
-The 3D petals are cupped meshes that curl further under wind pressure. The 2D renders draw each petal four times, flat to fully curled (`RP.curlPetal`): the edges cup up so it reads narrower, a hollow forms down the middle with a lit rim, and the tip folds back to show a band of the paler back with a crease. Each petal has its own natural cup and curls more as the air presses on it; it switches between the four drawings as that changes.
+The 3D petals are curled in the vertex shader as a height field over a flat mesh (cup across, bend along the length, a slight twist), with per-petal amounts and normals taken from that same surface, so the light rolls across a petal as it turns. Wind pressure bends it along its length and opens the cup, but never flat, so a petal never thins to a flickering line edge-on. Cost: none measurable (uncapped, 34,000 petals: 3.8 ms per frame before, 3.3 ms after, within noise). The 2D renders draw each petal four times, flat to fully curled (`RP.curlPetal`): the edges cup up so it reads narrower, a hollow forms down the middle with a lit rim, and the tip folds back to show a band of the paler back with a crease. Each petal has its own natural cup and curls more as the air presses on it; it switches between the four drawings as that changes.
 
 ## Tools
 

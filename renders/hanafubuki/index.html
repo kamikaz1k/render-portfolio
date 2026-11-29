@@ -230,7 +230,7 @@ const sim = new RP.GPGPU(stage.renderer, SIZE, SIZE, ['tPos', 'tVel', 'tRot', 't
   [initPos, new Float32Array(N * 4), new Float32Array(N * 4), new Float32Array(N * 4)]);
 
 /* ------------------------------------------------------------------ */
-/* Petal mesh: broad notched tip, narrow claw, cupped                  */
+/* Petal mesh: broad notched tip, narrow claw (curled in the shader)   */
 /* ------------------------------------------------------------------ */
 function petalGeometry() {
   const NU = 7, NV = 9, pos = [], uv = [], idx = [];
@@ -242,7 +242,7 @@ function petalGeometry() {
     for (let i = 0; i <= NU; i++) {
       const u = (i / NU) * 2 - 1;
       const notch = 0.15 * Math.pow(1 - Math.abs(u), 1.6) * Math.pow(v, 10);
-      pos.push(u * w, v - notch - 0.5, 0.09 * u * u + 0.07 * v * v - 0.06);
+      pos.push(u * w, v - notch - 0.5, 0);           // flat; the vertex shader curls it
       uv.push(u, v);
     }
   }
@@ -254,7 +254,6 @@ function petalGeometry() {
   g.setIndex(idx);
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('aUV', new THREE.Float32BufferAttribute(uv, 2));
-  g.computeVertexNormals();
   return g;
 }
 const refOf = i => [((i % SIZE) + 0.5) / SIZE, (Math.floor(i / SIZE) + 0.5) / SIZE];
@@ -294,12 +293,24 @@ const petalMat = new THREE.ShaderMaterial({
       if (dot(qAir, qRest) < 0.0) qRest = -qRest;
       vec4 q = normalize(mix(qAir, qRest, A.y));
 
-      // wind pressure curls the petal along its length and across
+      // Curl, a height field over the flat petal (x across, s = 0 claw .. 1 tip):
+      //   z = cx·x² + cy·s² + tw·x·s
+      // cx cups it across, cy bends it along its length, tw twists it a little.
+      // Each petal has its own amounts; wind pressure (b) bends it along its
+      // length and opens the cup, but never flat, so it never vanishes edge-on.
+      // The normal is the height field's own, so light rolls across the curve.
       float b = A.x;
+      float h1 = fract(sin(dot(aRef, vec2(127.1, 311.7))) * 43758.5453);
+      float h2 = fract(sin(dot(aRef, vec2(269.5, 183.3))) * 43758.5453);
+      float h3 = fract(sin(dot(aRef, vec2(419.2, 371.9))) * 43758.5453);
+      float cx = max(0.5 + 0.5 * h1 - 0.9 * b, 0.3);
+      float cy = 0.04 + 0.1 * h2 + 0.42 * b;
+      float tw = (h3 - 0.5) * 0.26;
       vec3 p = position;
-      p.z += b * (0.42 * aUV.y * aUV.y - 0.18 * aUV.x * aUV.x);
-      p.y -= b * 0.08 * aUV.y * aUV.y;
-      vec3 n = normal; n.y -= b * 0.6 * aUV.y; n.x += b * 0.25 * aUV.x;
+      float s = p.y + 0.5;
+      p.z = cx * p.x * p.x + cy * s * s + tw * p.x * s - 0.06;
+      p.y -= b * 0.08 * s * s;
+      vec3 n = vec3(-(2.0 * cx * p.x + tw * s), -(2.0 * cy * s + tw * p.x), 1.0);
 
       vec3 wp = qrot(q, p * TB.w * R.w) + P.xyz;
       vN = qrot(q, n);
