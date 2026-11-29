@@ -32,6 +32,7 @@ tools/
   measure.js            frame rate and particle count on this machine's GPU
   poster.js             capture renders/<name>/poster.jpg
   flow.js               clumping, layer likeness and divergence of a 2D render's wind
+  aa.js / aa.html       score 2D petal drawing for aliasing on the screen's pixel grid against an 8x supersampled reference
 ```
 
 Everything is plain scripts that attach to `window.RP`, so pages work from `file://` (ES modules don't). Three.js is pinned to `three@0.149.0` from jsDelivr: the last line with a UMD build that also has multiple render targets.
@@ -80,3 +81,16 @@ On an M1 Max at 1440×900, 2× pixel ratio:
 - Hanafubuki Layers and Anime: 120 fps at every preset.
 
 All three 2D renders keep each layer's wind divergence-free, so petals neither bunch nor thin as if moving in depth: a stream function on a grid, with velocity taken from its bilinear interpolant (exactly divergence-free), gusts as surges that vary only with height, and each eddy given to one layer. All layers read one stream function at their own depth, so neighbouring layers move alike. New petals come in where, and as often as, the air flows in. (Taking a flat slice of the 3D field per layer, as they first did, has sources and sinks in the plane.) `node tools/flow.js renders/hanafubuki-layers` reports clumping (petals per screen cell, variance / mean: 1 is an even scatter), how alike neighbouring layers move, and divergence / vorticity. Clumping at Breeze, Gusts, Flurry, before → after: Layers 2.1, 3.5, 3.8 → 1.1, 1.5, 1.7; 2D 4.2, 5.9, 7.1 → 1.1, 1.2, 1.5; Anime 5.1, 5.5, 17.5 → 1.2, 1.3, 1.4. Layer likeness about 0.9 (was 0.2–0.7); divergence / vorticity about 0.01.
+
+## Smooth 2D edges on phones
+
+Measured with `tools/aa.js`: one petal through 160 random poses, scored as RMSE against an 8x supersampled reference on the phone's own pixel grid (lower is smoother). For a mid-size petal on a 3x phone:
+
+| | error |
+|---|---|
+| canvas capped at 2x, stretched to the screen (before) | 7.1 |
+| canvas at the phone's full 3x | 3.2 |
+| + petal pictures drawn at 2x and shrunk when placed | 2.2 |
+| (smoothing quality 'high': no change; pre-shrunk copies: worse; pictures at 3x: worse) | |
+
+So 2D canvases now default to the device's full density (up to 3x, dropping to 2x by themselves if frames run slow) and petal sprites are drawn at `RP.Stage2D.OVER` = 2.

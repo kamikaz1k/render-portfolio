@@ -195,7 +195,7 @@ function oval(c) {
 const SHAPE_FNS = [notched, oval, oval];
 let sprites = [];   // sprites[layer][shape][color][curl] = { cv, w, h }
 function buildSprites() {
-  const P = stage.pal, dpr = stage.dpr;
+  const P = stage.pal, dpr = stage.dpr * RP.Stage2D.OVER;   // drawn larger, shrunk when placed (smoother edges)
   const cols = [P.c0, P.c1, P.c2, P.c3];
   const bg = mix(P.ground, P.wash, P.washStrength * 0.8);
   // sprites[layer][shape][color][curl]: each petal drawn flat through fully curled
@@ -408,7 +408,8 @@ function placeAll(c, li, S, cx, cy, u, Hc) {
     const turn = Math.cos(flip[i]);
     const fx = (turn < 0 ? -1 : 1) * (0.5 + 0.5 * Math.abs(turn)) * size[i], fy = size[i];
     const cr = Math.cos(rot[i]), sr = Math.sin(rot[i]);
-    c.setTransform(cr * fx, sr * fx, -sr * fy, cr * fy, sx, sy);
+    const ox = fx / RP.Stage2D.OVER, oy = fy / RP.Stage2D.OVER;
+    c.setTransform(cr * ox, sr * ox, -sr * oy, cr * oy, sx, sy);
     c.drawImage(sp.cv, -sp.w / 2, -sp.h / 2);
   }
 }
@@ -420,7 +421,7 @@ function sizeShadow() {
 function draw(c, dt) {
   const P = stage.pal, W = stage.canvas.width, H = stage.canvas.height;
   if (!sprites.length) return;
-  if (stage.easing > 0 && (rebuildT += dt) > 0.15) { rebuildT = 0; buildSprites(); }
+  if (stage.easing > 0 && (rebuildT += dt) > 0.3) { rebuildT = 0; buildSprites(); }
   // the ground: the wash strongest at the top, easing into the plain ground
   c.setTransform(1, 0, 0, 1, 0, 0);
   const g = c.createLinearGradient(0, 0, 0, H);

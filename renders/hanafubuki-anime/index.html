@@ -196,7 +196,7 @@ function petalPath(c) {
 const TINTS = [0, 0.5, 1];   // white-ish, pink, deep
 let sprites = [];            // sprites[layer][tint][face][curl] = { cv, w, h }
 function buildSprites() {
-  const P = stage.pal, dpr = stage.dpr;
+  const P = stage.pal, dpr = stage.dpr * RP.Stage2D.OVER;   // drawn larger, shrunk when placed (smoother edges)
   const haze = mix(P.skyLow, P.skyMid, 0.35);
   // sprites[layer][tint][face][curl]: each side drawn flat through fully curled
   sprites = LAYERS.map(L => TINTS.map(t => [0, 1].map(face => CURLS.map(k => {
@@ -651,7 +651,8 @@ function drawPetalLayer(c, li) {
     const fc = Math.cos(flip[i]), face = fc >= 0 ? 0 : 1, sp = S[tint[i]][face][Math.min(3, (curl[i] * 3 + 0.5) | 0)];
     const fx = Math.max(0.08, Math.abs(fc)) * size[i], fy = size[i];
     const cr = Math.cos(rot[i]), sr = Math.sin(rot[i]);
-    c.setTransform(cr * fx, sr * fx, -sr * fy, cr * fy, sx, sy);
+    const ox = fx / RP.Stage2D.OVER, oy = fy / RP.Stage2D.OVER;
+    c.setTransform(cr * ox, sr * ox, -sr * oy, cr * oy, sx, sy);
     c.drawImage(sp.cv, -sp.w / 2, -sp.h / 2);
   }
   c.globalAlpha = 1;

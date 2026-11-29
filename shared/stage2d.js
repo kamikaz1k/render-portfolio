@@ -26,7 +26,8 @@
      * @param {object} o.scenes
      * @param {RP.Wind} o.wind
      * @param {number} [o.H]  world units across the screen height (default 11)
-     * @param {number} [o.maxDpr]
+     * @param {number} [o.maxDpr]  canvas pixel density cap (default 3: a phone's full density;
+     *   drops to 2 by itself if frames run slow)
      */
     constructor(o) {
       this.container = o.container;
@@ -34,7 +35,7 @@
       this.wind = o.wind;
       this.H = o.H ?? 11;
       this.Hc = this.H / 2;
-      this.maxDpr = o.maxDpr ?? 2;
+      this.maxDpr = o.maxDpr ?? 3;
       this.paused = false;
       this.listeners = [];
       this.resizers = [];
@@ -126,10 +127,16 @@
     /** update(dt) runs every unpaused frame; draw(ctx, dt) every frame. */
     start(update, draw) {
       let last = performance.now();
+      // if full density is too slow on this device (frames over ~22 ms for a while), fall back to 2x
+      let slow = 0, seen = 0;
       const frame = now => {
         requestAnimationFrame(frame);
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
+        if (this.maxDpr > 2 && this.dpr > 2 && seen < 600) {
+          seen++; slow = slow * 0.97 + (dt > 0.022 ? 0.03 : 0);
+          if (seen > 90 && slow > 0.5) { this.maxDpr = 2; this.resize(); }
+        }
         this.ease(dt);
         if (!this.paused) update(dt);
         draw(this.ctx, this.paused ? 0 : dt);
@@ -144,6 +151,9 @@
     if (toward) { r += (toward[0] - r) * t; g += (toward[1] - g) * t; b += (toward[2] - b) * t; }
     return a >= 1 ? `rgb(${r | 0},${g | 0},${b | 0})` : `rgba(${r | 0},${g | 0},${b | 0},${a.toFixed(3)})`;
   };
+  /** sprites are drawn this many times larger than they appear and shrunk when placed:
+      measured (tools/aa.js) to give smoother edges than drawing them at size; 3x aliases again */
+  Stage2D.OVER = 2;
   Stage2D.mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
   RP.Stage2D = Stage2D;
