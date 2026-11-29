@@ -46,7 +46,7 @@ const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 /* Far, middle, near (drawn in that order). Far ones are smaller, slower and fainter. */
 const LAYERS = [
   { s: 0.55, z: -7,  seed: 11.3, share: 0.36, tint: 0.5,  shadow: 0 },
-  { s: 0.76, z: -3,  seed: 47.9, share: 0.34, tint: 0.22, shadow: 0.5 },
+  { s: 0.76, z: -3,  seed: 47.9, share: 0.34, tint: 0.22, shadow: 0.7 },
   { s: 1.00, z: 0.5, seed: 83.1, share: 0.30, tint: 0,    shadow: 1 },
 ];
 const PETAL_LEN = 0.36;   // world units at s = 1 (about 30 px on a laptop screen)
@@ -66,16 +66,16 @@ const SCENES = {
     label: 'Light',
     ground: '#f7f2f4', wash: '#f4a9c4', washStrength: 0.42,
     c0: '#e4558f', c1: '#f28cb1', c2: '#ffffff', c3: '#6bb673',
-    edge: 0.12, trail: '#d9668f', shade: '#9c4a6a', shadowA: 0.16,
+    edge: 0.12, trail: '#d9668f', shade: '#8a3a5a', shadowA: 0.22,
   },
   dark: {
     label: 'Dark',
     ground: '#141015', wash: '#7a3a55', washStrength: 0.55,
     c0: '#f7a8c6', c1: '#ee7fa8', c2: '#ffe9f1', c3: '#7cc383',
-    edge: 0.18, trail: '#f2a5c3', shade: '#000000', shadowA: 0.35,
+    edge: 0.18, trail: '#f2a5c3', shade: '#1a0812', shadowA: 0.4,
   },
 };
-const COLOR_WEIGHTS = [0.3, 0.33, 0.23, 0.14];   // the last is the leaf green
+const COLOR_WEIGHTS = [0.36, 0.4, 0.24];   // deep pink, pink, white: petals only, no leaves
 const SHAPES = 3;                                // notched, oval, oval (as Kami Keys)
 
 /* ------------------------------------------------------------------ */
@@ -322,7 +322,7 @@ function drawTrails(c) {
 /* ------------------------------------------------------------------ */
 /* Frame                                                               */
 /* ------------------------------------------------------------------ */
-let gridTurn = 0, rebuildT = 0, shadowCv = null;
+let gridTurn = 0, rebuildT = 0, shadowCv = null, maskCv = null;
 stage.onResize(() => { wind.W = stage.halfW; sizeShadow(); if (stage.pal.c0) buildSprites(); });
 sizeShadow();
 stage.onScene(key => {
@@ -340,24 +340,26 @@ function update(dt) {
 function drawLayer(c, li) {
   const S = sprites[li], L = LAYERS[li], P = stage.pal, dpr = stage.dpr;
   const cx = stage.w / 2 * dpr, cy = stage.h / 2 * dpr, u = stage.unit * L.s * dpr, Hc = stage.Hc;
-  // paper shadow: the plane's petals again, offset down-right, as one flat silhouette
-  if (L.shadow > 0 && shadowCv) {
-    const sc = shadowCv.getContext('2d');
-    sc.setTransform(1, 0, 0, 1, 0, 0); sc.clearRect(0, 0, shadowCv.width, shadowCv.height);
-    placeAll(sc, li, S, cx, cy, u, Hc);
+  // paper shadow: this plane's petals, offset down-right, falling only on petals
+  // further back (mask holds their silhouettes); in mid-air there is nothing else to catch it
+  if (L.shadow > 0 && li > 0) {
+    const sc = shadowCv.getContext('2d'), off = (3 + 5 * L.shadow) * dpr;
+    sc.setTransform(1, 0, 0, 1, 0, 0); sc.globalCompositeOperation = 'source-over';
+    sc.clearRect(0, 0, shadowCv.width, shadowCv.height);
+    placeAll(sc, li, S, cx + off * 0.6, cy + off, u, Hc);
     sc.setTransform(1, 0, 0, 1, 0, 0);
     sc.globalCompositeOperation = 'source-in';
     sc.fillStyle = rgb(P.shade); sc.fillRect(0, 0, shadowCv.width, shadowCv.height);
+    sc.globalCompositeOperation = 'destination-in';
+    sc.drawImage(maskCv, 0, 0);
     sc.globalCompositeOperation = 'source-over';
-    const off = (2 + 4 * L.shadow) * dpr;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = P.shadowA * L.shadow;
-    c.filter = `blur(${(1.5 * L.shadow * dpr).toFixed(1)}px)`;
-    c.drawImage(shadowCv, off * 0.6, off);
-    c.filter = 'none';
+    c.drawImage(shadowCv, 0, 0);
     c.globalAlpha = 1;
   }
   placeAll(c, li, S, cx, cy, u, Hc);
+  if (li < LAYERS.length - 1) placeAll(maskCv.getContext('2d'), li, S, cx, cy, u, Hc);
 }
 function placeAll(c, li, S, cx, cy, u, Hc) {
   for (let i = 0; i < MAXN; i++) {
@@ -372,7 +374,10 @@ function placeAll(c, li, S, cx, cy, u, Hc) {
     c.drawImage(sp.cv, -sp.w / 2, -sp.h / 2);
   }
 }
-function sizeShadow() { shadowCv = document.createElement('canvas'); shadowCv.width = stage.canvas.width; shadowCv.height = stage.canvas.height; }
+function sizeShadow() {
+  const mk = () => { const cv = document.createElement('canvas'); cv.width = stage.canvas.width; cv.height = stage.canvas.height; return cv; };
+  shadowCv = mk(); maskCv = mk();
+}
 
 function draw(c, dt) {
   const P = stage.pal, W = stage.canvas.width, H = stage.canvas.height;
@@ -385,6 +390,7 @@ function draw(c, dt) {
   g.addColorStop(0.75, rgb(mix(P.ground, P.wash, P.washStrength * 0.45)));
   g.addColorStop(1, rgb(mix(P.ground, P.wash, P.washStrength * 0.3)));
   c.fillStyle = g; c.fillRect(0, 0, W, H);
+  const mc = maskCv.getContext('2d'); mc.setTransform(1, 0, 0, 1, 0, 0); mc.clearRect(0, 0, maskCv.width, maskCv.height);
   for (let li = 0; li < LAYERS.length; li++) drawLayer(c, li);
   drawTrails(c);
 }
