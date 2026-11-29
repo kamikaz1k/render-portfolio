@@ -49,7 +49,9 @@ const LAYERS = [
   { s: 0.76, z: -3,  seed: 47.9, share: 0.34, tint: 0.22, shadow: 0.7 },
   { s: 1.00, z: 0.5, seed: 83.1, share: 0.30, tint: 0,    shadow: 1 },
 ];
-const PETAL_LEN = 0.36;   // world units at s = 1 (about 30 px on a laptop screen)
+const PETAL_LEN = 0.36;
+const PSI_ALIGN = 0.75;   // 0: waves fixed in each plane's world, 1: fixed on screen
+const PSI_DEPTH = 0.035;  // how fast the waves change with depth (per world unit of z)   // world units at s = 1 (about 30 px on a laptop screen)
 
 const PRESETS = [
   { name: 'Still',    I: 0.02 },
@@ -89,40 +91,51 @@ wind.W = stage.halfW;
 /* ------------------------------------------------------------------ */
 /* Wind grids: one per layer, sampled across that layer's view          */
 /* ------------------------------------------------------------------ */
-const GX = NARROW ? 20 : 30, GY = NARROW ? 26 : 20;
-const grids = LAYERS.map(() => ({ x0: 0, y0: 0, dx: 1, dy: 1, u: new Float32Array((GX + 1) * (GY + 1)), v: new Float32Array((GX + 1) * (GY + 1)) }));
-const tmp3 = [0, 0, 0];
+// Each plane keeps a stream function psi on a grid. Velocity is taken from the bilinear
+// interpolant of psi (u = dpsi/dy, v = -dpsi/dx), which is exactly divergence-free inside
+// every cell and across cell edges, so petals carried by it can neither bunch nor thin.
+// What depends only on height (the steady wind and gust surges) sits in a per-row array.
+const GX = NARROW ? 36 : 64, GY = NARROW ? 48 : 40;
+const grids = LAYERS.map(() => ({ x0: 0, y0: 0, dx: 1, dy: 1, psi: new Float32Array((GX + 1) * (GY + 1)), row: new Float32Array(GY + 1) }));
 function layerView(L) {
   const hw = stage.halfW / L.s, hh = stage.Hc / L.s, m = 2;
   return { x0: -hw - m, x1: hw + m, y0: stage.Hc - hh - m, y1: stage.Hc + hh + m };
 }
 // which plane an eddy belongs to: the one nearest its depth
 const planeOf = z => { let best = 0; for (let i = 1; i < LAYERS.length; i++) if (Math.abs(LAYERS[i].z - z) < Math.abs(LAYERS[best].z - z)) best = i; return best; };
+// how strongly the gusts are blowing on a plane right now (they reach nearer planes a moment later)
+function surge(L) {
+  let a = 0;
+  for (const gu of wind.gusts) {
+    const d = -gu.front + (L.z - 0.5) * 0.6;
+    const en = d > 0 ? Math.exp(-d * d * 0.08) : Math.exp(d / (gu.width * 1.5));
+    a += gu.amp * gu.env * en * 0.75;
+  }
+  return a;
+}
 function sampleGrid(li) {
   const L = LAYERS[li], g = grids[li], V = layerView(L), P = wind.P;
   g.x0 = V.x0; g.y0 = V.y0; g.dx = (V.x1 - V.x0) / GX; g.dy = (V.y1 - V.y0) / GY;
-  const dX = wind.dirX, f = P.freq * 1.15, T = wind.evoT + L.seed, e = 0.3;
-  const amp = P.turb * 0.55 / e, H = wind.H;
-  // a stream function of two octaves; its curl swirls without sources or sinks
-  const psi = (qx, qy) => noise3(qx, qy, T) + 0.42 * noise3(qx * 2.3 + 5.2, qy * 2.3 - 1.7, T * 1.6 + 9);
+  // One stream function shared by every plane, read at the plane's depth: neighbouring
+  // planes get nearly the same waves, far and near differ most. Its coordinates are
+  // part-way between world and screen (ks), so a wave sits at about the same place on
+  // screen in each plane, a little smaller further back.
+  const ks = Math.pow(L.s, PSI_ALIGN), f = P.freq * 0.9 * ks, T = wind.evoT + L.z * PSI_DEPTH;
+  // velocity = amp * gradient of noise in its own coordinates; psi carries 1/f so that holds
+  const amp = P.turb * 0.6 * ks / f;
   let k = 0;
-  for (let j = 0; j <= GY; j++) for (let i = 0; i <= GX; i++, k++) {
-    const x = g.x0 + i * g.dx, y = g.y0 + j * g.dy;
-    const prof = 0.6 + 0.4 * clamp(y / H, 0, 1);
-    let wx = dX * P.base * prof, wy = 0;
-    const qx = x * f - wind.advX, qy = y * f;
-    const p0 = psi(qx, qy);
-    wx += (psi(qx, qy + e) - p0) * amp;
-    wy -= (psi(qx + e, qy) - p0) * amp;
-    // gust fronts sweep across along the wind
-    for (const gu of wind.gusts) {
-      const d = x * dX - gu.front;
-      const en = d > 0 ? Math.exp(-d * d * 0.5) : Math.exp(d / gu.width);
-      if (en < 0.004) continue;
-      const a = gu.amp * gu.env * en * (0.7 + 0.3 * Math.sin(y * 0.4 + gu.ph));
-      wx += dX * a; wy += a * 0.08 * Math.sin(gu.ph * 1.7 + x * 0.3);
+  for (let j = 0; j <= GY; j++) {
+    const y = g.y0 + j * g.dy, qy = y * f;
+    for (let i = 0; i <= GX; i++, k++) {
+      const qx = (g.x0 + i * g.dx) * f - wind.advX;
+      g.psi[k] = amp * (noise3(qx, qy, T) + 0.15 * noise3(qx * 2.3 + 5.2, qy * 2.3 - 1.7, T * 1.6 + 9) / 2.3);
     }
-    g.u[k] = wx; g.v[k] = wy;
+  }
+  // steady wind, stronger with height, and gust surges in soft bands
+  const dX = wind.dirX, H = wind.H, gs = surge(L), ph = wind.evoT * 0.7;
+  for (let j = 0; j <= GY; j++) {
+    const y = g.y0 + j * g.dy;
+    g.row[j] = dX * (P.base * (0.6 + 0.4 * clamp(y / H, 0, 1)) + gs * (0.75 + 0.25 * Math.sin(y * 0.35 + ph)));
   }
 }
 const W2 = [0, 0];
@@ -132,9 +145,11 @@ function windAt2(li, x, y) {
   fx = fx < 0 ? 0 : fx > GX - 0.001 ? GX - 0.001 : fx;
   fy = fy < 0 ? 0 : fy > GY - 0.001 ? GY - 0.001 : fy;
   const i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, k = j * (GX + 1) + i;
-  const u = g.u, v = g.v, a = 1 - tx, b = 1 - ty;
-  let wx = (u[k] * a + u[k + 1] * tx) * b + (u[k + GX + 1] * a + u[k + GX + 2] * tx) * ty;
-  let wy = (v[k] * a + v[k + 1] * tx) * b + (v[k + GX + 1] * a + v[k + GX + 2] * tx) * ty;
+  const q = g.psi, p00 = q[k], p10 = q[k + 1], p01 = q[k + GX + 1], p11 = q[k + GX + 2];
+  // derivatives of the bilinear interpolant
+  let wx = ((p01 - p00) * (1 - tx) + (p11 - p10) * tx) / g.dy;
+  let wy = -((p10 - p00) * (1 - ty) + (p11 - p01) * ty) / g.dx;
+  wx += g.row[j] * (1 - ty) + g.row[j + 1] * ty;
   // eddies: each one turns in its own plane only (upright ones become plain whirls)
   for (const vt of wind.vortices) {
     if (vt.plane === undefined) vt.plane = planeOf(vt.z);
@@ -223,12 +238,19 @@ function spawn(i, anywhere) {
   const base = wind.P.base, dX = wind.dirX;
   let x, y;
   if (anywhere) { x = rand(V.x0, V.x1); y = rand(V.y0, V.y1); }
-  else if (Math.abs(dX) * base > 1.2 && Math.random() < Math.min(0.8, Math.abs(dX) * base / 5)) {
-    // in from the upwind side
-    x = dX > 0 ? V.x0 + 0.5 : V.x1 - 0.5; y = rand(V.y0 + 1, V.y1);
-  } else {
-    // in across the top, shifted upwind so the wind carries them over the screen
-    x = rand(V.x0, V.x1) - dX * Math.min(base, 6) * 1.6; y = V.y1 - rand(0, 0.8);
+  else {
+    // In through the upwind side or the top, where the air flows in, and as often as it
+    // flows in: a spot where it comes in slowly gets fewer, so nothing piles into streaks.
+    const side = Math.abs(dX) * base * 0.8 * (V.y1 - V.y0), top = 0.75 * (V.x1 - V.x0);
+    const sgn = dX >= 0 ? 1 : -1, fMax = base + wind.P.turb * 1.5 + 1.2;
+    for (let tries = 0; tries < 12; tries++) {
+      const fromSide = Math.random() < side / (side + top);
+      if (fromSide) { x = sgn > 0 ? V.x0 + 0.3 : V.x1 - 0.3; y = rand(V.y0, V.y1); }
+      else { x = rand(V.x0, V.x1); y = V.y1 - 0.3; }
+      const w = windAt2(li, x, y);
+      const inflow = fromSide ? w[0] * sgn : 0.7 - w[1];
+      if (Math.random() * fMax < inflow) break;
+    }
   }
   px[i] = x; py[i] = y;
   const w0 = windAt2(li, x, y);
@@ -240,7 +262,7 @@ function spawn(i, anywhere) {
   ph[i] = rand(0, TAU); phF[i] = rand(1.6, 2.8); glide[i] = rand(0.35, 0.8);
   // heavier things lag the wind and carry on after it drops
   const weight = Math.random();
-  resp[i] = (1.2 + 3.2 * (1 - weight)) * (1 - 0.25 * li / 2);
+  resp[i] = 2.6 + 3.4 * (1 - weight);
   fall[i] = rand(0.5, 0.85) * (leaf ? 1.15 : 1);
   size[i] = 1 + 0.6 * (Math.random() * 4 / 3 - 2 / 3);
   air[i] = 0;
@@ -407,6 +429,50 @@ const panel = new RP.Panel({
 });
 stage.applyScene(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', true);
 for (let i = 0; i < 3; i++) sampleGrid(i);
+
+/* For tools/flow.js: how clumped the petals are, how alike neighbouring layers move,
+   and whether the wind is divergence-free. */
+window.__div = () => {
+  // mean |divergence| vs mean |vorticity| of each layer's wind, at random points in view
+  const out = [];
+  for (let li = 0; li < LAYERS.length; li++) {
+    const V = layerView(LAYERS[li]), h = 0.05; let dv = 0, vo = 0;
+    for (let n = 0; n < 400; n++) {
+      const x = rand(V.x0 + 3, V.x1 - 3), y = rand(V.y0 + 3, V.y1 - 3);
+      const xp = windAt2(li, x + h, y).slice(), xm = windAt2(li, x - h, y).slice(), yp = windAt2(li, x, y + h).slice(), ym = windAt2(li, x, y - h).slice();
+      dv += Math.abs((xp[0] - xm[0]) / (2 * h) + (yp[1] - ym[1]) / (2 * h));
+      vo += Math.abs((xp[1] - xm[1]) / (2 * h) - (yp[0] - ym[0]) / (2 * h));
+    }
+    out.push('layer ' + li + ': divergence/vorticity ' + (dv / vo).toFixed(3));
+  }
+  return out.join('\n');
+};
+window.__clump = () => {
+  const CX = 16, CY = 10, cnt = new Float32Array(CX * CY);
+  for (let i = 0; i < MAXN; i++) {
+    if (!alive[i]) continue;
+    const [sx, sy] = stage.toScreen(px[i], py[i], LAYERS[lay[i]].s);
+    const cx = Math.floor(sx / stage.w * CX), cy = Math.floor(sy / stage.h * CY);
+    if (cx >= 0 && cx < CX && cy >= 0 && cy < CY) cnt[cy * CX + cx]++;
+  }
+  let m = 0; for (const c of cnt) m += c; m /= cnt.length;
+  let v = 0; for (const c of cnt) v += (c - m) ** 2; v /= cnt.length;
+  // the curling part of the wind (base removed), sampled at the same screen points in two layers
+  const corr = (a, b) => {
+    const A = [], B = [];
+    for (let j = 1; j < 9; j++) for (let i = 1; i < 15; i++) {
+      const sx = i / 15 * stage.w, sy = j / 9 * stage.h;
+      const [xa, ya] = stage.toWorld(sx, sy, LAYERS[a].s), [xb, yb] = stage.toWorld(sx, sy, LAYERS[b].s);
+      const wa = windAt2(a, xa, ya).slice(), wb = windAt2(b, xb, yb).slice();
+      A.push(wa[1], wa[0]); B.push(wb[1], wb[0]);
+    }
+    const ma = A.reduce((x, y) => x + y) / A.length, mb = B.reduce((x, y) => x + y) / B.length;
+    let num = 0, da = 0, db = 0;
+    for (let i = 0; i < A.length; i++) { num += (A[i] - ma) * (B[i] - mb); da += (A[i] - ma) ** 2; db += (B[i] - mb) ** 2; }
+    return num / Math.sqrt(da * db + 1e-9);
+  };
+  return { vmr: m ? v / m : 0, c01: corr(0, 1), c12: corr(1, 2) };
+};
 window.__render = { get count() { return live; }, wind, stage, panel };
 stage.start(dt => { update(dt); panel.tick(dt); }, draw);
 })();

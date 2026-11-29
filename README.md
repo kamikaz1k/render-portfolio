@@ -30,6 +30,7 @@ shared/
 tools/
   measure.js            frame rate and particle count on this machine's GPU
   poster.js             capture renders/<name>/poster.jpg
+  flow.js               clumping, layer likeness and divergence, for renders that expose them
 ```
 
 Everything is plain scripts that attach to `window.RP`, so pages work from `file://` (ES modules don't). Three.js is pinned to `three@0.149.0` from jsDelivr: the last line with a UMD build that also has multiple render targets.
@@ -73,4 +74,4 @@ On an M1 Max at 1440×900, 2× pixel ratio:
 - Hanafubuki 2D: 120 fps up to 5,283 petals (Blizzard, Petals slider at 350%); 106 fps at 7,535 (500%). Physics runs on the CPU; the wind is sampled on a coarse grid per parallax layer.
 - Hanafubuki Layers and Anime: 120 fps at every preset.
 
-The 2D renders differ in how they use the wind. Hanafubuki 2D and Anime take a flat slice of the 3D field per layer, which has sources and sinks in the plane, so petals bunch and spread as if moving in depth. Hanafubuki Layers takes the curl of a 2D stream function per layer instead (divergence-free in the plane), and gives each eddy to one layer.
+The 2D renders differ in how they use the wind. Hanafubuki 2D and Anime take a flat slice of the 3D field per layer, which has sources and sinks in the plane, so petals bunch and spread as if moving in depth. Hanafubuki Layers keeps each layer's wind divergence-free instead: a stream function on a grid, with velocity taken from its bilinear interpolant (exactly divergence-free), gusts as surges that vary only with height, and each eddy given to one layer. All layers read one stream function at their own depth, so neighbouring layers move alike. New petals come in where, and as often as, the air flows in. `node tools/flow.js renders/hanafubuki-layers` reports clumping (petals per screen cell, variance / mean: 1 is an even scatter), how alike neighbouring layers move, and divergence / vorticity. Measured at Breeze, Gusts, Flurry: clumping 1.1, 1.5, 1.7 (was 2.1, 3.5, 3.8); layer likeness about 0.9 (was 0.2–0.6); divergence / vorticity 0.01 (was 0.2–0.5).
