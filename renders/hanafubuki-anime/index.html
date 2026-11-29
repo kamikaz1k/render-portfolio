@@ -18,6 +18,10 @@
 <script src="../../shared/stage2d.js"></script>
 <script src="../../shared/panel.js"></script>
 <script>
+/* The wind per layer is the shared RP.Wind's state applied in 2D and kept
+   divergence-free, so petals neither bunch nor thin as if moving in depth: one
+   stream function read at each layer's depth (neighbouring layers move alike),
+   gusts as surges that vary with height, each eddy in one layer. */
 (() => {
 'use strict';
 const { noise3 } = RP;
@@ -41,6 +45,8 @@ const LAYERS = [
   { s: 2.40, z: 5,  share: 0.06, haze: 0.0, blur: 5.5, alpha: 0.9,  line: false },
 ];
 const PETAL_LEN = 0.34;   // world units at s = 1
+const PSI_ALIGN = 0.75;   // 0: waves fixed in each layer's world, 1: fixed on screen
+const PSI_DEPTH = 0.035;  // how fast the waves change with depth (per world unit of z)
 
 const PRESETS = [
   { name: 'Still',    I: 0.02 },
@@ -93,20 +99,51 @@ wind.W = stage.halfW;
 /* ------------------------------------------------------------------ */
 /* Wind grids: one per layer, sampled across that layer's view          */
 /* ------------------------------------------------------------------ */
-const GX = NARROW ? 20 : 30, GY = NARROW ? 26 : 20;
-const grids = LAYERS.map(() => ({ x0: 0, y0: 0, dx: 1, dy: 1, u: new Float32Array((GX + 1) * (GY + 1)), v: new Float32Array((GX + 1) * (GY + 1)) }));
-const tmp3 = [0, 0, 0];
+// Each plane keeps a stream function psi on a grid. Velocity is taken from the bilinear
+// interpolant of psi (u = dpsi/dy, v = -dpsi/dx), which is exactly divergence-free inside
+// every cell and across cell edges, so petals carried by it can neither bunch nor thin.
+// What depends only on height (the steady wind and gust surges) sits in a per-row array.
+const GX = NARROW ? 36 : 64, GY = NARROW ? 48 : 40;
+const grids = LAYERS.map(() => ({ x0: 0, y0: 0, dx: 1, dy: 1, psi: new Float32Array((GX + 1) * (GY + 1)), row: new Float32Array(GY + 1) }));
 function layerView(L) {
-  const hw = stage.halfW / L.s, hh = stage.Hc / L.s, m = 2.5;
+  const hw = stage.halfW / L.s, hh = stage.Hc / L.s, m = 2;
   return { x0: -hw - m, x1: hw + m, y0: stage.Hc - hh - m, y1: stage.Hc + hh + m };
 }
+// which plane an eddy belongs to: the one nearest its depth
+const planeOf = z => { let best = 0; for (let i = 1; i < LAYERS.length; i++) if (Math.abs(LAYERS[i].z - z) < Math.abs(LAYERS[best].z - z)) best = i; return best; };
+// how strongly the gusts are blowing on a plane right now (they reach nearer planes a moment later)
+function surge(L) {
+  let a = 0;
+  for (const gu of wind.gusts) {
+    const d = -gu.front + (L.z - 0.5) * 0.6;
+    const en = d > 0 ? Math.exp(-d * d * 0.08) : Math.exp(d / (gu.width * 1.5));
+    a += gu.amp * gu.env * en * 0.75;
+  }
+  return a;
+}
 function sampleGrid(li) {
-  const L = LAYERS[li], g = grids[li], V = layerView(L);
+  const L = LAYERS[li], g = grids[li], V = layerView(L), P = wind.P;
   g.x0 = V.x0; g.y0 = V.y0; g.dx = (V.x1 - V.x0) / GX; g.dy = (V.y1 - V.y0) / GY;
+  // One stream function shared by every plane, read at the plane's depth: neighbouring
+  // planes get nearly the same waves, far and near differ most. Its coordinates are
+  // part-way between world and screen (ks), so a wave sits at about the same place on
+  // screen in each plane, a little smaller further back.
+  const ks = Math.pow(L.s, PSI_ALIGN), f = P.freq * 0.9 * ks, T = wind.evoT + L.z * PSI_DEPTH;
+  // velocity = amp * gradient of noise in its own coordinates; psi carries 1/f so that holds
+  const amp = P.turb * 0.6 * ks / f;
   let k = 0;
-  for (let j = 0; j <= GY; j++) for (let i = 0; i <= GX; i++, k++) {
-    wind.windAt(g.x0 + i * g.dx, g.y0 + j * g.dy, L.z, tmp3);
-    g.u[k] = tmp3[0]; g.v[k] = tmp3[1];
+  for (let j = 0; j <= GY; j++) {
+    const y = g.y0 + j * g.dy, qy = y * f;
+    for (let i = 0; i <= GX; i++, k++) {
+      const qx = (g.x0 + i * g.dx) * f - wind.advX;
+      g.psi[k] = amp * (noise3(qx, qy, T) + 0.15 * noise3(qx * 2.3 + 5.2, qy * 2.3 - 1.7, T * 1.6 + 9) / 2.3);
+    }
+  }
+  // steady wind, stronger with height, and gust surges in soft bands
+  const dX = wind.dirX, H = wind.H, gs = surge(L), ph = wind.evoT * 0.7;
+  for (let j = 0; j <= GY; j++) {
+    const y = g.y0 + j * g.dy;
+    g.row[j] = dX * (P.base * (0.6 + 0.4 * clamp(y / H, 0, 1)) + gs * (0.75 + 0.25 * Math.sin(y * 0.35 + ph)));
   }
 }
 const W2 = [0, 0];
@@ -116,24 +153,25 @@ function windAt2(li, x, y) {
   fx = fx < 0 ? 0 : fx > GX - 0.001 ? GX - 0.001 : fx;
   fy = fy < 0 ? 0 : fy > GY - 0.001 ? GY - 0.001 : fy;
   const i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, k = j * (GX + 1) + i;
-  const u = g.u, v = g.v, a = 1 - tx, b = 1 - ty;
-  let wx = (u[k] * a + u[k + 1] * tx) * b + (u[k + GX + 1] * a + u[k + GX + 2] * tx) * ty;
-  let wy = (v[k] * a + v[k + 1] * tx) * b + (v[k + GX + 1] * a + v[k + GX + 2] * tx) * ty;
-  // vortices: whirls facing the viewer swirl in the picture plane, upright ones lift
-  const zl = LAYERS[li].z;
+  const q = g.psi, p00 = q[k], p10 = q[k + 1], p01 = q[k + GX + 1], p11 = q[k + GX + 2];
+  // derivatives of the bilinear interpolant
+  let wx = ((p01 - p00) * (1 - tx) + (p11 - p10) * tx) / g.dy;
+  let wy = -((p10 - p00) * (1 - ty) + (p11 - p01) * ty) / g.dx;
+  wx += g.row[j] * (1 - ty) + g.row[j + 1] * ty;
+  // eddies: each one turns in its own plane only (upright ones become plain whirls)
   for (const vt of wind.vortices) {
-    const dz = zl - vt.z; if (dz * dz > 60) continue;
+    if (vt.plane === undefined) vt.plane = planeOf(vt.z);
+    if (vt.plane !== li) continue;
     const dx = x - vt.x, dy = y - vt.y, r2 = dx * dx + dy * dy, R2 = vt.R * vt.R;
     if (r2 > R2 * 16) continue;
-    const loc = Math.exp(-dz * dz / 18) * Math.exp(-r2 / (R2 * 9)) * vt.env;
-    const sw = vt.s * (1 - Math.exp(-r2 / R2)) * vt.R / (r2 + 0.05) * loc * vt.az;
+    const dir = vt.az ? Math.sign(vt.az) : (vt.ax >= 0 ? 1 : -1);
+    const sw = vt.s * (1 - Math.exp(-r2 / R2)) * vt.R / (r2 + 0.05) * Math.exp(-r2 / (R2 * 9)) * vt.env * dir;
     wx += -dy * sw; wy += dx * sw;
-    if (vt.lift) wy += vt.lift * vt.env * Math.exp(-dx * dx / R2) * Math.exp(-dz * dz / 18) * 1.6;
   }
-  // pointer strokes
+  // pointer strokes push the front plane, and the others a little
   for (const bl of wind.blobs) {
-    const dx = x - bl.x, dy = y - bl.y, dz = zl - bl.z, f = 1 - bl.age / bl.life;
-    const e = Math.exp(-(dx * dx + dy * dy) / (bl.R * bl.R) - dz * dz / 10) * f * f;
+    const dx = x - bl.x, dy = y - bl.y, f = 1 - bl.age / bl.life;
+    const e = Math.exp(-(dx * dx + dy * dy) / (bl.R * bl.R)) * f * f * (li === 2 ? 1 : 0.25);
     wx += bl.vx * e; wy += bl.vy * e;
   }
   W2[0] = wx; W2[1] = wy;
@@ -409,18 +447,26 @@ function spawn(i, anywhere) {
     // shed from the branch, which lives on the main layer
     const [bx, by] = blossomWorld(blossoms[(Math.random() * blossoms.length) | 0], L.s);
     x = bx; y = by;
-  } else if (Math.abs(dX) * base > 1.2 && Math.random() < Math.min(0.8, Math.abs(dX) * base / 5)) {
-    x = dX > 0 ? V.x0 + m : V.x1 - m; y = rand(V.y0 + 1, V.y1);
   } else {
-    const lead = dX * Math.min(base, 6) * 1.6;
-    x = rand(V.x0, V.x1) - lead; y = V.y1 - rand(0, 0.8);
+    // In through the upwind side or the top, where the air flows in, and as often as it
+    // flows in: a spot where it comes in slowly gets fewer, so nothing piles into streaks.
+    const side = Math.abs(dX) * base * 0.8 * (V.y1 - V.y0), top = 0.75 * (V.x1 - V.x0);
+    const sgn = dX >= 0 ? 1 : -1, fMax = base + wind.P.turb * 1.5 + 1.2;
+    for (let tries = 0; tries < 12; tries++) {
+      const fromSide = Math.random() < side / (side + top);
+      if (fromSide) { x = sgn > 0 ? V.x0 + 0.3 : V.x1 - 0.3; y = rand(V.y0, V.y1); }
+      else { x = rand(V.x0, V.x1); y = V.y1 - 0.3; }
+      const w = windAt2(li, x, y);
+      const inflow = fromSide ? w[0] * sgn : 0.7 - w[1];
+      if (Math.random() * fMax < inflow) break;
+    }
   }
   px[i] = x; py[i] = y;
   const w0 = windAt2(li, x, y);
   vx[i] = w0[0]; vy[i] = w0[1] - 0.5;
   rot[i] = rand(0, TAU); spin[i] = rand(-1.6, 1.6); flip[i] = rand(0, TAU); flipR[i] = rand(1.2, 3.4) * (Math.random() < 0.5 ? -1 : 1);
   ph[i] = rand(0, TAU); phF[i] = rand(1.6, 2.8); swA[i] = rand(0.5, 1.0); glide[i] = rand(0.35, 0.8);
-  fall[i] = rand(0.5, 0.85); resp[i] = rand(1.6, 3.2); size[i] = rand(0.8, 1.2); air[i] = 0;
+  fall[i] = rand(0.5, 0.85); resp[i] = rand(2.6, 6.0); size[i] = rand(0.8, 1.2); air[i] = 0;
   const r = Math.random(); tint[i] = r < 0.3 ? 0 : r < 0.82 ? 1 : 2;
   alive[i] = 1; live++;
 }
@@ -665,6 +711,49 @@ const panel = new RP.Panel({
 });
 stage.applyScene(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day', true);
 for (let i = 0; i < 4; i++) sampleGrid(i);
+/* For tools/flow.js: how clumped the petals are, how alike neighbouring layers move,
+   and whether the wind is divergence-free. */
+window.__div = () => {
+  // mean |divergence| vs mean |vorticity| of each layer's wind, at random points in view
+  const out = [];
+  for (let li = 0; li < LAYERS.length; li++) {
+    const V = layerView(LAYERS[li]), h = 0.05; let dv = 0, vo = 0;
+    for (let n = 0; n < 400; n++) {
+      const x = rand(V.x0 + 3, V.x1 - 3), y = rand(V.y0 + 3, V.y1 - 3);
+      const xp = windAt2(li, x + h, y).slice(), xm = windAt2(li, x - h, y).slice(), yp = windAt2(li, x, y + h).slice(), ym = windAt2(li, x, y - h).slice();
+      dv += Math.abs((xp[0] - xm[0]) / (2 * h) + (yp[1] - ym[1]) / (2 * h));
+      vo += Math.abs((xp[1] - xm[1]) / (2 * h) - (yp[0] - ym[0]) / (2 * h));
+    }
+    out.push('layer ' + li + ': divergence/vorticity ' + (dv / vo).toFixed(3));
+  }
+  return out.join('\n');
+};
+window.__clump = () => {
+  const CX = 16, CY = 10, cnt = new Float32Array(CX * CY);
+  for (let i = 0; i < MAXN; i++) {
+    if (!alive[i]) continue;
+    const [sx, sy] = stage.toScreen(px[i], py[i], LAYERS[lay[i]].s);
+    const cx = Math.floor(sx / stage.w * CX), cy = Math.floor(sy / stage.h * CY);
+    if (cx >= 0 && cx < CX && cy >= 0 && cy < CY) cnt[cy * CX + cx]++;
+  }
+  let m = 0; for (const c of cnt) m += c; m /= cnt.length;
+  let v = 0; for (const c of cnt) v += (c - m) ** 2; v /= cnt.length;
+  // the curling part of the wind (base removed), sampled at the same screen points in two layers
+  const corr = (a, b) => {
+    const A = [], B = [];
+    for (let j = 1; j < 9; j++) for (let i = 1; i < 15; i++) {
+      const sx = i / 15 * stage.w, sy = j / 9 * stage.h;
+      const [xa, ya] = stage.toWorld(sx, sy, LAYERS[a].s), [xb, yb] = stage.toWorld(sx, sy, LAYERS[b].s);
+      const wa = windAt2(a, xa, ya).slice(), wb = windAt2(b, xb, yb).slice();
+      A.push(wa[1], wa[0]); B.push(wb[1], wb[0]);
+    }
+    const ma = A.reduce((x, y) => x + y) / A.length, mb = B.reduce((x, y) => x + y) / B.length;
+    let num = 0, da = 0, db = 0;
+    for (let i = 0; i < A.length; i++) { num += (A[i] - ma) * (B[i] - mb); da += (A[i] - ma) ** 2; db += (B[i] - mb) ** 2; }
+    return num / Math.sqrt(da * db + 1e-9);
+  };
+  return { vmr: m ? v / m : 0, c01: corr(0, 1), c12: corr(1, 2) };
+};
 window.__render = { get count() { return live; }, wind, stage, panel };
 stage.start(dt => { update(dt); panel.tick(dt); }, draw);
 })();

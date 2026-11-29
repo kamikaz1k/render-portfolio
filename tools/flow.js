@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-/* Flow quality for renders that expose window.__clump and window.__div (Hanafubuki Layers).
+/* Flow quality for the 2D renders (they expose window.__clump and window.__div).
    Per preset: clumping (petals per screen cell, variance / mean; 1 is an even scatter),
    how alike neighbouring layers' winds are on the same screen points (correlation),
    and divergence / vorticity of each layer's wind (0 means nothing bunches or thins).
-   Usage: CHROME=/path node tools/flow.js renders/hanafubuki-layers [keys=3,4,5] */
+   Usage: CHROME=/path node tools/flow.js renders/<a 2D render> [keys=3,4,5] */
 const path = require('path');
 const { chromium } = require('playwright');
 const args = process.argv.slice(2);

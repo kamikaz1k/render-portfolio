@@ -30,7 +30,7 @@ shared/
 tools/
   measure.js            frame rate and particle count on this machine's GPU
   poster.js             capture renders/<name>/poster.jpg
-  flow.js               clumping, layer likeness and divergence, for renders that expose them
+  flow.js               clumping, layer likeness and divergence of a 2D render's wind
 ```
 
 Everything is plain scripts that attach to `window.RP`, so pages work from `file://` (ES modules don't). Three.js is pinned to `three@0.149.0` from jsDelivr: the last line with a UMD build that also has multiple render targets.
@@ -44,7 +44,7 @@ Everything is plain scripts that attach to `window.RP`, so pages work from `file
 - **Gust fronts**: waves that travel downwind with a sharp leading edge and a long tail. They speed particles up, lift them at the front and veer them sideways. Strong gusts drag a rolling eddy behind them.
 - **Vortices**: Lamb–Oseen cores, short-lived, some lying on their side, some upright like dust devils.
 
-One intensity value from 0 to 1 sets all of it (base speed, turbulence, gust and vortex rates), and it eases toward its target over a few seconds, so moving between presets always flows. `RP.Wind` runs the gust and vortex lifecycles on the CPU and packs them into uniforms. The GPU evaluates the field per particle (`RP.glsl.wind`). `RP.Wind.windAt` is a CPU copy used for the m/s readout and by the 2D renders (which add the vortices and pointer strokes themselves). **Change both together.**
+One intensity value from 0 to 1 sets all of it (base speed, turbulence, gust and vortex rates), and it eases toward its target over a few seconds, so moving between presets always flows. `RP.Wind` runs the gust and vortex lifecycles on the CPU and packs them into uniforms. The GPU evaluates the field per particle (`RP.glsl.wind`). `RP.Wind.windAt` is a CPU copy used for the m/s readout. The 2D renders read `RP.Wind`'s state (intensity, direction, gusts, eddies, pointer strokes) and build their own 2D field from it (see below). **Change both together.**
 
 References behind the approach: Bridson, *Curl-Noise for Procedural Fluid Flow* (2007), and Sucker Punch's vorticle wind in *Ghost of Tsushima*.
 
@@ -74,4 +74,4 @@ On an M1 Max at 1440×900, 2× pixel ratio:
 - Hanafubuki 2D: 120 fps up to 5,283 petals (Blizzard, Petals slider at 350%); 106 fps at 7,535 (500%). Physics runs on the CPU; the wind is sampled on a coarse grid per parallax layer.
 - Hanafubuki Layers and Anime: 120 fps at every preset.
 
-The 2D renders differ in how they use the wind. Hanafubuki 2D and Anime take a flat slice of the 3D field per layer, which has sources and sinks in the plane, so petals bunch and spread as if moving in depth. Hanafubuki Layers keeps each layer's wind divergence-free instead: a stream function on a grid, with velocity taken from its bilinear interpolant (exactly divergence-free), gusts as surges that vary only with height, and each eddy given to one layer. All layers read one stream function at their own depth, so neighbouring layers move alike. New petals come in where, and as often as, the air flows in. `node tools/flow.js renders/hanafubuki-layers` reports clumping (petals per screen cell, variance / mean: 1 is an even scatter), how alike neighbouring layers move, and divergence / vorticity. Measured at Breeze, Gusts, Flurry: clumping 1.1, 1.5, 1.7 (was 2.1, 3.5, 3.8); layer likeness about 0.9 (was 0.2–0.6); divergence / vorticity 0.01 (was 0.2–0.5).
+All three 2D renders keep each layer's wind divergence-free, so petals neither bunch nor thin as if moving in depth: a stream function on a grid, with velocity taken from its bilinear interpolant (exactly divergence-free), gusts as surges that vary only with height, and each eddy given to one layer. All layers read one stream function at their own depth, so neighbouring layers move alike. New petals come in where, and as often as, the air flows in. (Taking a flat slice of the 3D field per layer, as they first did, has sources and sinks in the plane.) `node tools/flow.js renders/hanafubuki-layers` reports clumping (petals per screen cell, variance / mean: 1 is an even scatter), how alike neighbouring layers move, and divergence / vorticity. Clumping at Breeze, Gusts, Flurry, before → after: Layers 2.1, 3.5, 3.8 → 1.1, 1.5, 1.7; 2D 4.2, 5.9, 7.1 → 1.1, 1.2, 1.5; Anime 5.1, 5.5, 17.5 → 1.2, 1.3, 1.4. Layer likeness about 0.9 (was 0.2–0.7); divergence / vorticity about 0.01.
