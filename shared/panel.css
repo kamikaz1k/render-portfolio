@@ -1,0 +1,95 @@
+/* Shared shell for full-bleed renders: stage, glow, and the wind control card.
+   Renders may override the tokens on :root. */
+:root {
+  --rp-bg: #f3e6e4;
+  --rp-panel: rgba(255, 249, 250, 0.74);
+  --rp-edge: rgba(120, 70, 90, 0.14);
+  --rp-ink: #3a2830;
+  --rp-muted: #7f6670;
+  --rp-accent: #c94f7c;
+  --rp-accent-soft: rgba(201, 79, 124, 0.14);
+  --rp-track: rgba(58, 40, 48, 0.14);
+  --rp-display: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
+  --rp-body: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, -apple-system, sans-serif;
+  --rp-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --rp-bg: #0e1426; --rp-panel: rgba(18, 16, 28, 0.66); --rp-edge: rgba(255, 210, 225, 0.12);
+    --rp-ink: #f4e9ee; --rp-muted: #ab97a2; --rp-accent: #f39aba; --rp-accent-soft: rgba(243, 154, 186, 0.16);
+    --rp-track: rgba(255, 235, 242, 0.16); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --rp-bg: #0e1426; --rp-panel: rgba(18, 16, 28, 0.66); --rp-edge: rgba(255, 210, 225, 0.12);
+  --rp-ink: #f4e9ee; --rp-muted: #ab97a2; --rp-accent: #f39aba; --rp-accent-soft: rgba(243, 154, 186, 0.16);
+  --rp-track: rgba(255, 235, 242, 0.16); color-scheme: dark;
+}
+html, body { height: 100%; }
+body { margin: 0; background: var(--rp-bg); color: var(--rp-ink); font-family: var(--rp-body); overflow: hidden; }
+.rp-stage { position: fixed; inset: 0; transition: background 1.2s ease; touch-action: none; cursor: crosshair; }
+.rp-stage canvas { display: block; width: 100%; height: 100%; }
+.rp-glow { position: fixed; inset: 0; pointer-events: none; transition: background 1.2s ease; }
+.rp-error { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--rp-muted); }
+
+.rp-panel {
+  position: fixed;
+  left: max(16px, env(safe-area-inset-left, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  width: min(340px, calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  box-sizing: border-box;
+  background: var(--rp-panel);
+  border: 1px solid var(--rp-edge);
+  border-radius: 14px;
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 12px;
+  box-shadow: 0 10px 40px rgba(40, 20, 30, 0.12);
+}
+.rp-head { display: flex; align-items: baseline; gap: 10px; }
+.rp-head h1 { font-family: var(--rp-display); font-weight: 700; font-size: 22px; margin: 0; letter-spacing: 0.01em; }
+.rp-jp { font-family: var(--rp-display); font-size: 14px; color: var(--rp-muted); }
+.rp-back { color: var(--rp-muted); text-decoration: none; font-size: 16px; }
+.rp-back:hover { color: var(--rp-accent); }
+.rp-head .rp-icon { margin-left: auto; }
+.rp-readout { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline; font-variant-numeric: tabular-nums; }
+.rp-cond { font-family: var(--rp-display); font-size: 17px; font-weight: 500; }
+.rp-speed { font-family: var(--rp-data); font-size: 15px; text-align: right; }
+.rp-bft { grid-column: 1 / -1; font-size: 12px; color: var(--rp-muted); letter-spacing: 0.02em; min-height: 1.3em; }
+.rp-meter { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: var(--rp-track); overflow: hidden; margin-top: 4px; }
+.rp-meter i { display: block; height: 100%; width: 10%; background: var(--rp-accent); border-radius: 2px; transition: width 0.2s linear; }
+.rp-panel button {
+  font: inherit; color: var(--rp-ink); background: transparent;
+  border: 1px solid var(--rp-track); border-radius: 8px;
+  padding: 7px 8px; font-size: 13px; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.rp-panel button:hover { border-color: var(--rp-accent); }
+.rp-panel button:focus-visible, .rp-panel input:focus-visible, .rp-back:focus-visible { outline: 2px solid var(--rp-accent); outline-offset: 2px; }
+.rp-panel button[aria-pressed="true"] { background: var(--rp-accent-soft); border-color: var(--rp-accent); }
+.rp-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.rp-presets button { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.rp-presets small { font-family: var(--rp-data); font-size: 10px; color: var(--rp-muted); }
+.rp-panel .rp-icon { padding: 4px 9px; font-size: 12px; color: var(--rp-muted); }
+.rp-advanced { display: flex; flex-direction: column; gap: 12px; }
+.rp-field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
+.rp-field label { font-size: 12px; color: var(--rp-muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.rp-field output { font-family: var(--rp-data); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rp-field input { grid-column: 1 / -1; width: 100%; accent-color: var(--rp-accent); margin: 0; }
+.rp-arrow { display: inline-block; transition: transform 0.2s; }
+.rp-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.rp-row button { flex: 1 1 auto; }
+.rp-seg { display: flex; border: 1px solid var(--rp-track); border-radius: 8px; overflow: hidden; }
+.rp-panel .rp-seg button { flex: 1; border: 0; border-radius: 0; }
+.rp-panel .rp-seg button + button { border-left: 1px solid var(--rp-track); }
+.rp-hint { margin: 0; font-size: 12px; color: var(--rp-muted); line-height: 1.5; }
+@media (max-width: 640px) {
+  .rp-panel { padding: 12px 14px; gap: 10px; }
+  .rp-presets { grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  .rp-presets button { padding: 6px 2px; font-size: 11px; }
+  .rp-presets small { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp-stage, .rp-glow, .rp-meter i { transition: none; }
+}

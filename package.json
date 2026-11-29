@@ -1,0 +1,11 @@
+{
+  "name": "render-portfolio",
+  "private": true,
+  "description": "Real-time particle renders in WebGL, with a showcase page.",
+  "scripts": {
+    "measure": "node tools/measure.js"
+  },
+  "devDependencies": {
+    "playwright": "1.50.1"
+  }
+}

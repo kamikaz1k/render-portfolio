@@ -1,0 +1,66 @@
+# Render Portfolio
+
+Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that links to each one.
+
+| Render | What it is | Status |
+|---|---|---|
+| [Hanafubuki](renders/hanafubuki/) | Sakura petals in a wind that eases from still air to a petal blizzard | Done |
+| Autumn leaves | Same wind field, heavier leaves | Planned |
+| Snowfall | Same wind field, snow | Planned |
+| Fish | A flocking school in moving water | Planned |
+
+No build step. Open any `index.html` straight from disk, or serve the folder.
+
+## Layout
+
+```
+index.html              showcase
+renders/<name>/         one render per folder: index.html + poster.jpg
+shared/
+  noise.js              CPU simplex noise and small helpers
+  glsl.js               GLSL chunks: simplex noise, wind field, quaternions, RNG
+  wind.js               RP.Wind: the shared wind field and its intensity scale
+  gpgpu.js              RP.GPGPU: particle state in float textures, one MRT pass per frame
+  stage.js              RP.Stage: renderer, camera, sky, ground, palettes, pointer gestures
+  panel.js, panel.css   RP.Panel: the wind control card
+tools/
+  measure.js            frame rate and particle count on this machine's GPU
+  poster.js             capture renders/<name>/poster.jpg
+```
+
+Everything is plain scripts that attach to `window.RP`, so pages work from `file://` (ES modules don't). Three.js is pinned to `three@0.149.0` from jsDelivr: the last line with a UMD build that also has multiple render targets.
+
+## The wind
+
+`v_wind = v_base + v_curl + v_gust + v_vortex (+ pointer strokes)`
+
+- **Base**: a steady wind, stronger with height.
+- **Curl noise**: the curl of a 3D noise vector potential, so the swirls have no sources or sinks. The pattern drifts downwind and slowly changes.
+- **Gust fronts**: waves that travel downwind with a sharp leading edge and a long tail. They speed particles up, lift them at the front and veer them sideways. Strong gusts drag a rolling eddy behind them.
+- **Vortices**: Lamb–Oseen cores, short-lived, some lying on their side, some upright like dust devils.
+
+One intensity value from 0 to 1 sets all of it (base speed, turbulence, gust and vortex rates), and it eases toward its target over a few seconds, so moving between presets always flows. `RP.Wind` runs the gust and vortex lifecycles on the CPU and packs them into uniforms. The GPU evaluates the field per particle (`RP.glsl.wind`). `RP.Wind.windAt` is a CPU copy used only for the m/s readout. **Change both together.**
+
+References behind the approach: Bridson, *Curl-Noise for Procedural Fluid Flow* (2007), and Sucker Punch's vorticle wind in *Ghost of Tsushima*.
+
+## Adding a render
+
+1. Copy `renders/hanafubuki/` to `renders/<name>/`.
+2. Keep the stage, wind and panel. Replace the particle traits, the sim shader (per-particle physics) and the draw shader (geometry and shading).
+3. Expose `window.__render = { count, wind, stage, panel }` so the tools can drive it.
+4. Run `node tools/measure.js renders/<name>` and `node tools/poster.js renders/<name>`.
+5. Add a card to `index.html` and a row to the table above.
+
+## Tools
+
+```bash
+npm install
+CHROME="/path/to/Chromium" node tools/measure.js renders/hanafubuki 2,4,6 --density=3
+CHROME="/path/to/Chromium" node tools/poster.js renders/hanafubuki --key=5 --scene=dusk
+```
+
+Both open a visible browser window so the real GPU is used. `CHROME` can point at any Chromium, for example one from `~/Library/Caches/ms-playwright`.
+
+## Measured
+
+Hanafubuki on an M1 Max at 1440×900, 2× pixel ratio: 120 fps at every preset, including 56,824 petals at Blizzard with the Petals slider at 500%.

@@ -1,247 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hanafubuki</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<style>
-/* Layout: one full-bleed WebGL stage; a single frosted control card floats bottom-left, collapsing to a strip on phones. */
-:root {
-  --bg: #f3e6e4;
-  --panel: rgba(255, 249, 250, 0.74);
-  --panel-edge: rgba(120, 70, 90, 0.14);
-  --ink: #3a2830;
-  --muted: #7f6670;
-  --accent: #c94f7c;
-  --accent-soft: rgba(201, 79, 124, 0.14);
-  --track: rgba(58, 40, 48, 0.14);
-  --font-display: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
-  --font-body: "Zen Kaku Gothic New", "Hiragino Sans", system-ui, -apple-system, sans-serif;
-  --font-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0e1426;
-    --panel: rgba(18, 16, 28, 0.66);
-    --panel-edge: rgba(255, 210, 225, 0.12);
-    --ink: #f4e9ee;
-    --muted: #ab97a2;
-    --accent: #f39aba;
-    --accent-soft: rgba(243, 154, 186, 0.16);
-    --track: rgba(255, 235, 242, 0.16);
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0e1426;
-  --panel: rgba(18, 16, 28, 0.66);
-  --panel-edge: rgba(255, 210, 225, 0.12);
-  --ink: #f4e9ee;
-  --muted: #ab97a2;
-  --accent: #f39aba;
-  --accent-soft: rgba(243, 154, 186, 0.16);
-  --track: rgba(255, 235, 242, 0.16);
-  color-scheme: dark;
-}
-html, body { height: 100%; }
-body {
-  background: var(--bg);
-  color: var(--ink);
-  font-family: var(--font-body);
-  overflow: hidden;
-}
-#stage {
-  position: fixed; inset: 0;
-  transition: background 1.2s ease;
-  touch-action: none;
-  cursor: crosshair;
-}
-#stage canvas { display: block; width: 100%; height: 100%; }
-#glow { position: fixed; inset: 0; pointer-events: none; transition: background 1.2s ease; }
+<link rel="stylesheet" href="../../shared/panel.css">
+</head>
+<body>
+<div class="rp-stage" id="stage" aria-label="Falling cherry blossom petals. Drag to blow wind, tap to make a whirl."></div>
+<div class="rp-glow" id="glow"></div>
 
-.panel {
-  position: fixed;
-  left: max(16px, env(safe-area-inset-left, 0px));
-  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  width: min(340px, calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
-  background: var(--panel);
-  border: 1px solid var(--panel-edge);
-  border-radius: 14px;
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  padding: 14px 16px 14px;
-  display: flex; flex-direction: column; gap: 12px;
-  box-shadow: 0 10px 40px rgba(40, 20, 30, 0.12);
-}
-.head { display: flex; align-items: baseline; gap: 10px; }
-.head h1 {
-  font-family: var(--font-display); font-weight: 700; font-size: 22px; margin: 0;
-  letter-spacing: 0.01em;
-}
-.head .jp { font-family: var(--font-display); font-size: 14px; color: var(--muted); }
-.head button { margin-left: auto; }
-
-.readout {
-  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline;
-  font-variant-numeric: tabular-nums;
-}
-.readout .cond { font-family: var(--font-display); font-size: 17px; font-weight: 500; }
-.readout .speed { font-family: var(--font-data); font-size: 15px; text-align: right; }
-.readout .bft { grid-column: 1 / -1; font-size: 12px; color: var(--muted); letter-spacing: 0.02em; }
-.meter { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: var(--track); overflow: hidden; margin-top: 4px; }
-.meter i { display: block; height: 100%; width: 10%; background: var(--accent); border-radius: 2px; transition: width 0.2s linear; }
-
-.presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-button {
-  font: inherit; color: var(--ink); background: transparent;
-  border: 1px solid var(--track); border-radius: 8px;
-  padding: 7px 8px; font-size: 13px; cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-}
-button:hover { border-color: var(--accent); }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
-.presets button { display: flex; flex-direction: column; align-items: center; gap: 1px; }
-.presets button small { font-family: var(--font-data); font-size: 10px; color: var(--muted); }
-button.icon { padding: 4px 9px; font-size: 12px; color: var(--muted); }
-
-.advanced { display: flex; flex-direction: column; gap: 12px; }
-.field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
-.field label { font-size: 12px; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
-.field output { font-family: var(--font-data); font-size: 12px; font-variant-numeric: tabular-nums; }
-.field input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
-.row { display: flex; flex-wrap: wrap; gap: 6px; }
-.row button { flex: 1 1 auto; }
-.seg { display: flex; gap: 0; border: 1px solid var(--track); border-radius: 8px; overflow: hidden; }
-.seg button { flex: 1; border: 0; border-radius: 0; }
-.seg button + button { border-left: 1px solid var(--track); }
-.hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
-.dirarrow { display: inline-block; transition: transform 0.2s; }
-
-@media (max-width: 640px) {
-  .panel { padding: 12px 14px; gap: 10px; }
-  .presets { grid-template-columns: repeat(6, 1fr); gap: 4px; }
-  .presets button { padding: 6px 2px; font-size: 11px; }
-  .presets button small { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  #stage, #glow, .meter i { transition: none; }
-}
-</style>
-
-<div id="stage" aria-label="Falling cherry blossom petals. Drag to blow wind, tap to make a whirl."></div>
-<div id="glow"></div>
-
-<aside class="panel" aria-label="Wind controls">
-  <div class="head">
-    <h1>Hanafubuki</h1><span class="jp" lang="ja">花吹雪</span>
-    <button class="icon" id="more" aria-expanded="true" aria-controls="advanced">Less</button>
-  </div>
-
-  <div class="readout" aria-live="polite">
-    <span class="cond" id="cond">Breeze</span>
-    <span class="speed" id="speed">0.0 m/s</span>
-    <span class="bft" id="bft">Beaufort 0 · calm</span>
-    <div class="meter" title="Current wind intensity"><i id="meter"></i></div>
-  </div>
-
-  <div class="presets" role="group" aria-label="Wind presets" id="presets"></div>
-
-  <div class="advanced" id="advanced">
-    <div class="field">
-      <label for="intensity">Intensity</label><output id="intensityOut" for="intensity">0.30</output>
-      <input type="range" id="intensity" min="0" max="1" step="0.01" value="0.3">
-    </div>
-    <div class="field">
-      <label for="dir">Wind toward</label><output id="dirOut" for="dir"><span class="dirarrow" id="dirArrow">→</span> right</output>
-      <input type="range" id="dir" min="-180" max="180" step="1" value="0">
-    </div>
-    <div class="field">
-      <label for="density">Petals</label><output id="densityOut" for="density">100%</output>
-      <input type="range" id="density" min="0.3" max="1.6" step="0.05" value="1">
-    </div>
-    <div class="row">
-      <button id="drift" aria-pressed="false" title="Let the wind wander on its own (key 0)">Drift</button>
-      <button id="lines" aria-pressed="false" title="Draw the paths a few petals take (key L)">Wind lines</button>
-      <button id="pause" aria-pressed="false" title="Space">Pause</button>
-    </div>
-    <div class="seg" role="group" aria-label="Light" id="scenes"></div>
-    <p class="hint">Drag across the sky to blow. Tap for a whirl. Keys 1–6 pick a wind.</p>
-  </div>
-</aside>
-
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="../../shared/noise.js"></script>
+<script src="../../shared/glsl.js"></script>
+<script src="../../shared/wind.js"></script>
+<script src="../../shared/gpgpu.js"></script>
+<script src="../../shared/stage.js"></script>
+<script src="../../shared/panel.js"></script>
 <script>
 (() => {
 'use strict';
+const { rand } = RP.util;
 
 /* ------------------------------------------------------------------ */
-/* Simplex noise 3D (Gustavson)                                        */
+/* Config                                                              */
 /* ------------------------------------------------------------------ */
-const grad3 = new Float32Array([1,1,0,-1,1,0,1,-1,0,-1,-1,0,1,0,1,-1,0,1,1,0,-1,-1,0,-1,0,1,1,0,-1,1,0,1,-1,0,-1,-1]);
-const perm = new Uint8Array(512), pm12 = new Uint8Array(512);
-{
-  const p = new Uint8Array(256); for (let i = 0; i < 256; i++) p[i] = i;
-  let s = 20240401; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  for (let i = 255; i > 0; i--) { const j = Math.floor(r() * (i + 1)); const t = p[i]; p[i] = p[j]; p[j] = t; }
-  for (let i = 0; i < 512; i++) { perm[i] = p[i & 255]; pm12[i] = (perm[i] % 12) * 3; }
-}
-const F3 = 1 / 3, G3 = 1 / 6;
-function noise3(x, y, z) {
-  const s = (x + y + z) * F3;
-  const i = Math.floor(x + s), j = Math.floor(y + s), k = Math.floor(z + s);
-  const t = (i + j + k) * G3;
-  const x0 = x - (i - t), y0 = y - (j - t), z0 = z - (k - t);
-  let i1, j1, k1, i2, j2, k2;
-  if (x0 >= y0) {
-    if (y0 >= z0) { i1=1;j1=0;k1=0;i2=1;j2=1;k2=0; }
-    else if (x0 >= z0) { i1=1;j1=0;k1=0;i2=1;j2=0;k2=1; }
-    else { i1=0;j1=0;k1=1;i2=1;j2=0;k2=1; }
-  } else {
-    if (y0 < z0) { i1=0;j1=0;k1=1;i2=0;j2=1;k2=1; }
-    else if (x0 < z0) { i1=0;j1=1;k1=0;i2=0;j2=1;k2=1; }
-    else { i1=0;j1=1;k1=0;i2=1;j2=1;k2=0; }
-  }
-  const x1 = x0 - i1 + G3, y1 = y0 - j1 + G3, z1 = z0 - k1 + G3;
-  const x2 = x0 - i2 + 2*G3, y2 = y0 - j2 + 2*G3, z2 = z0 - k2 + 2*G3;
-  const x3 = x0 - 1 + 3*G3, y3 = y0 - 1 + 3*G3, z3 = z0 - 1 + 3*G3;
-  const ii = i & 255, jj = j & 255, kk = k & 255;
-  let n = 0, tt, g;
-  tt = 0.6 - x0*x0 - y0*y0 - z0*z0;
-  if (tt > 0) { g = pm12[ii + perm[jj + perm[kk]]]; tt *= tt; n += tt*tt*(grad3[g]*x0 + grad3[g+1]*y0 + grad3[g+2]*z0); }
-  tt = 0.6 - x1*x1 - y1*y1 - z1*z1;
-  if (tt > 0) { g = pm12[ii+i1 + perm[jj+j1 + perm[kk+k1]]]; tt *= tt; n += tt*tt*(grad3[g]*x1 + grad3[g+1]*y1 + grad3[g+2]*z1); }
-  tt = 0.6 - x2*x2 - y2*y2 - z2*z2;
-  if (tt > 0) { g = pm12[ii+i2 + perm[jj+j2 + perm[kk+k2]]]; tt *= tt; n += tt*tt*(grad3[g]*x2 + grad3[g+1]*y2 + grad3[g+2]*z2); }
-  tt = 0.6 - x3*x3 - y3*y3 - z3*z3;
-  if (tt > 0) { g = pm12[ii+1 + perm[jj+1 + perm[kk+1]]]; tt *= tt; n += tt*tt*(grad3[g]*x3 + grad3[g+1]*y3 + grad3[g+2]*z3); }
-  return 32 * n;
-}
-
-const rand = (a, b) => a + Math.random() * (b - a);
-const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
-const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
-
-/* ------------------------------------------------------------------ */
-/* World                                                               */
-/* ------------------------------------------------------------------ */
-const W = 20, H = 11, Z0 = -14, Z1 = 9, MARGIN = 4;
-const NARROW = window.innerWidth < 700;
-const N_MAX = 4200;
-const BASE_COUNT = NARROW ? 1100 : 1900;
-const TRAIL_N = 90, TRAIL_LEN = 48;
+const NARROW = Math.min(window.innerWidth, window.innerHeight) < 600;
+const SIZE = NARROW ? 128 : 256;          // state texture side; SIZE² petal slots
+const N = SIZE * SIZE;
+const BASE = NARROW ? 2600 : 6000;        // petals at intensity ≈ 0.5, density 100%
+const BOX = { W: 20, H: 11, Z0: -14, Z1: 9, M: 4 };
+const TRAIL_N = 128, TRAIL_LEN = 48;
 const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const PRESETS = [
-  { key: 'still',    name: 'Still',    jp: '無風', I: 0.02 },
-  { key: 'calm',     name: 'Calm',     jp: '凪',   I: 0.13 },
-  { key: 'breeze',   name: 'Breeze',   jp: 'そよ風', I: 0.30 },
-  { key: 'gusts',    name: 'Gusts',    jp: '突風', I: 0.52 },
-  { key: 'flurry',   name: 'Flurry',   jp: '舞',   I: 0.74 },
-  { key: 'blizzard', name: 'Blizzard', jp: '花吹雪', I: 0.96 },
-];
-const BEAUFORT = [
-  [0.5, 'calm'], [1.6, 'light air'], [3.4, 'light breeze'], [5.5, 'gentle breeze'],
-  [8.0, 'moderate breeze'], [10.8, 'fresh breeze'], [13.9, 'strong breeze'], [17.2, 'near gale'], [Infinity, 'gale'],
+  { name: 'Still',    I: 0.02 },
+  { name: 'Calm',     I: 0.13 },
+  { name: 'Breeze',   I: 0.30 },
+  { name: 'Gusts',    I: 0.52 },
+  { name: 'Flurry',   I: 0.74 },
+  { name: 'Blizzard', I: 0.96 },
 ];
 
 const SCENES = {
@@ -251,8 +53,8 @@ const SCENES = {
     glow: 'radial-gradient(60% 45% at 78% 18%, rgba(255,248,235,0.55), rgba(255,248,235,0) 70%)',
     fog: '#f3e6e4', ground: '#d8ccc3', groundB: '#c9b9b0',
     light: [1.0, 0.97, 0.92], ambient: [0.62, 0.6, 0.66], lightDir: [0.45, 0.8, 0.35],
-    pale: '#fff6f8', pink: '#f1a6bf', deep: '#d9708f', back: [1.0, 0.72, 0.8], trail: '#b8607f', emit: 0.0,
     fogNear: 14, fogFar: 60,
+    u: { uPale: '#fff6f8', uPink: '#f1a6bf', uDeep: '#d9708f', uBack: [1.0, 0.72, 0.8], uTrail: '#b8607f', uEmit: 0 },
   },
   dusk: {
     label: 'Dusk',
@@ -260,8 +62,8 @@ const SCENES = {
     glow: 'radial-gradient(55% 40% at 22% 62%, rgba(255,190,140,0.55), rgba(255,190,140,0) 70%)',
     fog: '#f0b996', ground: '#7a5a5c', groundB: '#5e4448',
     light: [1.0, 0.72, 0.52], ambient: [0.5, 0.42, 0.58], lightDir: [-0.7, 0.35, 0.3],
-    pale: '#ffe9e4', pink: '#f4a0b4', deep: '#cf5f82', back: [1.0, 0.6, 0.45], trail: '#fff0e6', emit: 0.05,
     fogNear: 12, fogFar: 52,
+    u: { uPale: '#ffe9e4', uPink: '#f4a0b4', uDeep: '#cf5f82', uBack: [1.0, 0.6, 0.45], uTrail: '#fff0e6', uEmit: 0.05 },
   },
   night: {
     label: 'Night',
@@ -269,53 +71,169 @@ const SCENES = {
     glow: 'radial-gradient(28% 22% at 74% 16%, rgba(210,220,255,0.28), rgba(210,220,255,0) 70%)',
     fog: '#26304f', ground: '#1b2033', groundB: '#141828',
     light: [0.62, 0.68, 0.9], ambient: [0.22, 0.22, 0.34], lightDir: [0.4, 0.75, -0.3],
-    pale: '#f6eef8', pink: '#e7a2c0', deep: '#b76490', back: [0.55, 0.6, 0.95], trail: '#cdd6ff', emit: 0.2,
     fogNear: 10, fogFar: 46,
+    u: { uPale: '#f6eef8', uPink: '#e7a2c0', uDeep: '#b76490', uBack: [0.55, 0.6, 0.95], uTrail: '#cdd6ff', uEmit: 0.2 },
   },
 };
 
 /* ------------------------------------------------------------------ */
-/* Renderer                                                            */
+/* Stage + wind                                                        */
 /* ------------------------------------------------------------------ */
-const stage = document.getElementById('stage');
-const glowEl = document.getElementById('glow');
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setClearColor(0x000000, 0);
-stage.appendChild(renderer.domElement);
+const startI = REDUCED ? PRESETS[1].I : PRESETS[2].I;
+const wind = new RP.Wind({ W: BOX.W, H: BOX.H, Zext: 12, I: startI });
+let stage;
+try {
+  stage = new RP.Stage({ container: document.getElementById('stage'), glow: document.getElementById('glow'), scenes: SCENES, wind });
+} catch (err) {
+  document.body.insertAdjacentHTML('beforeend', `<p class="rp-error">${err.message} Try a recent Chrome, Safari or Firefox.</p>`);
+  return;
+}
+const U = stage.U;
 
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
-camera.position.set(0, 3.2, 15);
-const camTarget = new THREE.Vector3(0, 5, 0);
-camera.lookAt(camTarget);
+/* ------------------------------------------------------------------ */
+/* Particle state on the GPU                                           */
+/*   tPos: xyz, state  (-1 dead, 0 airborne, >0 seconds left resting)  */
+/*   tVel: velocity xyz, relative airflow (smoothed)                   */
+/*   tRot: flutter phase, tumble angle, heading, visible scale         */
+/*   tAux: bend, rest blend                                            */
+/* Traits (static): tTA fall, response, flutter freq, swing amplitude  */
+/*   tTB glide amp, base spin, spin gain, size; tTC tumble axis, tint; */
+/*   tTD yaw rate                                                      */
+/* ------------------------------------------------------------------ */
+const TA = new Float32Array(N * 4), TB = new Float32Array(N * 4), TC = new Float32Array(N * 4), TD = new Float32Array(N * 4);
+for (let i = 0; i < N; i++) {
+  const o = i * 4;
+  TA[o] = rand(0.55, 1.05); TA[o + 1] = rand(1.6, 4.2); TA[o + 2] = rand(1.6, 3.2); TA[o + 3] = rand(0.35, 0.85);
+  TB[o] = rand(0.25, 0.75); TB[o + 1] = rand(0.15, 1.1) * (Math.random() < 0.5 ? -1 : 1); TB[o + 2] = rand(0.5, 1.4); TB[o + 3] = rand(0.13, 0.23);
+  let ax = rand(-1, 1), ay = rand(-0.4, 0.4), az = rand(-1, 1); const n = Math.hypot(ax, ay, az) || 1;
+  TC[o] = ax / n; TC[o + 1] = ay / n; TC[o + 2] = az / n; TC[o + 3] = Math.pow(Math.random(), 1.3);
+  TD[o] = rand(-0.35, 0.35);
+}
+const initPos = new Float32Array(N * 4);
+for (let i = 0; i < N; i++) initPos[i * 4 + 3] = -1;
 
-const U = {
-  uLightDir: { value: new THREE.Vector3(0.45, 0.8, 0.35).normalize() },
-  uLight: { value: new THREE.Color() },
-  uAmbient: { value: new THREE.Color() },
-  uPale: { value: new THREE.Color() },
-  uPink: { value: new THREE.Color() },
-  uDeep: { value: new THREE.Color() },
-  uBack: { value: new THREE.Color() },
-  uFog: { value: new THREE.Color() },
-  uFogNear: { value: 14 },
-  uFogFar: { value: 60 },
-  uEmit: { value: 0 },
-  uGround: { value: new THREE.Color() },
-  uGroundB: { value: new THREE.Color() },
-  uTrail: { value: new THREE.Color() },
-  uTrailOn: { value: 0 },
-};
-const sceneTargets = {}; // eased palette
-for (const k of ['uLight','uAmbient','uPale','uPink','uDeep','uBack','uFog','uGround','uGroundB','uTrail']) sceneTargets[k] = new THREE.Color();
-const lightDirTarget = new THREE.Vector3();
-let fogNearT = 14, fogFarT = 60, emitT = 0;
+const simUniforms = Object.assign({
+  tTA: { value: RP.GPGPU.dataTexture(TA, SIZE, SIZE) }, tTB: { value: RP.GPGPU.dataTexture(TB, SIZE, SIZE) },
+  tTC: { value: RP.GPGPU.dataTexture(TC, SIZE, SIZE) }, tTD: { value: RP.GPGPU.dataTexture(TD, SIZE, SIZE) },
+  uDt: { value: 0.016 }, uI: { value: startI }, uFrame: { value: 0 }, uAnywhere: { value: 1 },
+  uTexSize: { value: SIZE }, uTarget: { value: 0 },
+  uBoxX: { value: new THREE.Vector2(-BOX.W, BOX.W) }, uBoxZ: { value: new THREE.Vector2(BOX.Z0, BOX.Z1) }, uMargin: { value: BOX.M },
+}, wind.uniforms);
 
-/* --- Petal geometry: broad notched tip, narrow claw, cupped ------- */
+const SIM = /* glsl */ `
+precision highp float; precision highp int;
+uniform sampler2D tPos, tVel, tRot, tAux, tTA, tTB, tTC, tTD;
+uniform float uDt, uI, uFrame, uAnywhere, uTexSize, uMargin;
+uniform int uTarget;
+uniform vec2 uBoxX, uBoxZ;
+in vec2 vUv;
+layout(location = 0) out vec4 oPos;
+layout(location = 1) out vec4 oVel;
+layout(location = 2) out vec4 oRot;
+layout(location = 3) out vec4 oAux;
+${RP.glsl.noise}
+${RP.glsl.wind}
+${RP.glsl.rng}
+
+void spawn(inout vec4 P, inout vec4 V, inout vec4 R, inout vec4 A, float fall, bool anywhere) {
+  P.w = 0.0;
+  R = vec4(rr(0.0, 6.283), rr(0.0, 6.283), rr(0.0, 6.283), anywhere ? 1.0 : 0.0);
+  A = vec4(0.0);
+  vec2 d = uDir;
+  if (anywhere) {
+    P.xyz = vec3(rr(uBoxX.x, uBoxX.y), rr(0.3, uH), rr(uBoxZ.x, uBoxZ.y));
+  } else if (rnd() < clamp((uBase - 0.8) / 5.0, 0.0, 0.88)) {
+    // enter through the upwind faces of the box
+    float x = rr(uBoxX.x, uBoxX.y), z = rr(uBoxZ.x, uBoxZ.y);
+    float tx = d.x > 1e-3 ? (x - uBoxX.x) / d.x : (d.x < -1e-3 ? (uBoxX.y - x) / -d.x : 1e9);
+    float tz = d.y > 1e-3 ? (z - uBoxZ.x) / d.y : (d.y < -1e-3 ? (uBoxZ.y - z) / -d.y : 1e9);
+    float t = min(tx, tz) + rr(0.5, 3.0);
+    P.xyz = vec3(x - d.x * t, rr(0.4, uH + 1.0), z - d.y * t);
+  } else {
+    float sh = min(uMargin - 0.5, uBase * 1.2);
+    P.xyz = vec3(rr(uBoxX.x, uBoxX.y) - d.x * sh, uH + rr(0.0, 2.0), rr(uBoxZ.x, uBoxZ.y) - d.y * sh);
+  }
+  vec3 w = windAt(P.xyz);
+  V = vec4(w.x, w.y - fall, w.z, 0.0);
+}
+
+void main() {
+  ivec2 pc = ivec2(gl_FragCoord.xy);
+  int idx = pc.y * int(uTexSize) + pc.x;
+  rs = uint(idx) * 1664525u + uint(mod(uFrame, 16777216.0)) * 1013904223u + 12345u;
+  rnd(); rnd();
+
+  vec4 P = texelFetch(tPos, pc, 0), V = texelFetch(tVel, pc, 0), R = texelFetch(tRot, pc, 0), A = texelFetch(tAux, pc, 0);
+  vec4 TA = texelFetch(tTA, pc, 0), TB = texelFetch(tTB, pc, 0), TC = texelFetch(tTC, pc, 0);
+  float yawR = texelFetch(tTD, pc, 0).x;
+  bool alive = idx < uTarget;
+  float dt = uDt;
+  float calm = 1.0 - 0.55 * uI;
+
+  if (P.w < -0.5) {
+    if (alive) {
+      bool any = uAnywhere > 0.5;
+      spawn(P, V, R, A, TA.x, any);
+      if (any && idx >= ${TRAIL_N} && rnd() < 0.18) { // opening frame: some already resting
+        P.y = 0.012; P.z = rr(uBoxZ.x, 6.0); P.w = rr(4.0, 24.0); V = vec4(0.0); A.y = 1.0;
+      }
+    }
+  } else if (P.w == 0.0) {
+    // ---------- airborne ----------
+    vec3 w = windAt(P.xyz);
+    float r = V.w;
+    R.x += dt * TA.z * (1.0 + 0.12 * r);           // flutter phase
+    R.z += dt * yawR * (1.0 + 0.3 * r);             // heading drift
+    float sn = sin(R.x), cs = cos(R.x);
+    vec3 glide = vec3(sin(R.z), 0.0, cos(R.z)) * TB.x * cs * calm;
+    float fall = TA.x * (0.7 + 0.6 * sn * sn);      // drops faster at the end of each swing
+    vec3 target = w + glide - vec3(0.0, fall, 0.0);
+    V.xyz += (target - V.xyz) * (1.0 - exp(-dt * TA.y));
+    P.xyz += V.xyz * dt;
+    V.w += (length(w - V.xyz) - V.w) * (1.0 - exp(-dt * 4.0));
+    R.y += dt * (TB.y * (0.4 + 0.6 * calm) + sign(TB.y) * V.w * TB.z * 1.3);
+    A.x += (clamp((V.w - 0.9) / 5.0, 0.0, 1.0) - A.x) * (1.0 - exp(-dt * 6.0));
+    A.y = 0.0;
+    R.w = min(1.0, R.w + dt * 1.6);
+
+    if (P.y < 0.01) {
+      P.y = 0.012 + rnd() * 0.01; P.w = rr(9.0, 24.0); V = vec4(0.0);
+    } else if (P.x < uBoxX.x - uMargin - 4.0 || P.x > uBoxX.y + uMargin + 4.0 ||
+               P.z < uBoxZ.x - uMargin - 4.0 || P.z > uBoxZ.y + uMargin || P.y > uH + 8.0) {
+      if (alive) spawn(P, V, R, A, TA.x, false); else { P.w = -1.0; R.w = 0.0; }
+    }
+  } else {
+    // ---------- resting on the ground ----------
+    vec3 w = windAt(vec3(P.x, 0.3, P.z));
+    float hs = length(w.xz);
+    const float lift = 2.6;
+    if (alive && hs > lift && rnd() < dt * (hs - lift) * 0.7) {
+      P.w = 0.0; P.y = 0.05;
+      V = vec4(w.x * 0.5, rr(1.2, 3.5), w.z * 0.5, 0.0);
+      R.y = rr(0.0, 6.283); A.y = 0.0;
+    } else {
+      if (hs > lift * 0.55) P.xz += w.xz * (hs - lift * 0.55) * 0.04 * dt; // skitter
+      P.w -= dt * (alive ? 1.0 : 4.0);
+      A.x *= exp(-dt * 6.0);
+      A.y += (1.0 - A.y) * (1.0 - exp(-dt * 10.0));
+      if (P.w < 1.5) R.w = max(0.0, P.w / 1.5);
+      if (P.w <= 0.0) {
+        if (alive) spawn(P, V, R, A, TA.x, false); else { P.w = -1.0; R.w = 0.0; }
+      }
+    }
+  }
+  oPos = P; oVel = V; oRot = R; oAux = A;
+}
+`;
+
+const sim = new RP.GPGPU(stage.renderer, SIZE, SIZE, ['tPos', 'tVel', 'tRot', 'tAux'], SIM, simUniforms,
+  [initPos, new Float32Array(N * 4), new Float32Array(N * 4), new Float32Array(N * 4)]);
+
+/* ------------------------------------------------------------------ */
+/* Petal mesh: broad notched tip, narrow claw, cupped                  */
+/* ------------------------------------------------------------------ */
 function petalGeometry() {
-  const NU = 9, NV = 12;
-  const pos = [], uv = [], idx = [];
+  const NU = 7, NV = 9, pos = [], uv = [], idx = [];
   for (let j = 0; j <= NV; j++) {
     const v = j / NV;
     let w = Math.pow(Math.sin(Math.PI * 0.5 * Math.min(1, v / 0.72)), 0.85) * 0.44;
@@ -323,11 +241,9 @@ function petalGeometry() {
     w = Math.max(w, 0.035);
     for (let i = 0; i <= NU; i++) {
       const u = (i / NU) * 2 - 1;
-      const x = u * w;
       const notch = 0.15 * Math.pow(1 - Math.abs(u), 1.6) * Math.pow(v, 10);
-      const y = v - notch - 0.5;
-      const z = 0.09 * u * u + 0.07 * v * v - 0.06;
-      pos.push(x, y, z); uv.push(u, v);
+      pos.push(u * w, v - notch - 0.5, 0.09 * u * u + 0.07 * v * v - 0.06);
+      uv.push(u, v);
     }
   }
   for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
@@ -341,44 +257,59 @@ function petalGeometry() {
   g.computeVertexNormals();
   return g;
 }
-
+const refOf = i => [((i % SIZE) + 0.5) / SIZE, (Math.floor(i / SIZE) + 0.5) / SIZE];
 const petalGeo = petalGeometry();
-// InstancedMesh wants a plain BufferGeometry; copy attributes over.
-const geo = new THREE.BufferGeometry();
-geo.setIndex(petalGeo.index);
-for (const k of ['position', 'aUV', 'normal']) geo.setAttribute(k, petalGeo.getAttribute(k));
-const aTint = new THREE.InstancedBufferAttribute(new Float32Array(N_MAX), 1);
-const aBend = new THREE.InstancedBufferAttribute(new Float32Array(N_MAX), 1);
-aBend.setUsage(THREE.DynamicDrawUsage);
-geo.setAttribute('aTint', aTint);
-geo.setAttribute('aBend', aBend);
+const refs = new Float32Array(N * 2);
+for (let i = 0; i < N; i++) { const r = refOf(i); refs[i * 2] = r[0]; refs[i * 2 + 1] = r[1]; }
+petalGeo.setAttribute('aRef', new THREE.InstancedBufferAttribute(refs, 2));
+petalGeo.instanceCount = 0;
+
+const renderUniforms = Object.assign({
+  tPos: { value: null }, tRot: { value: null }, tAux: { value: null },
+  tTA: simUniforms.tTA, tTB: simUniforms.tTB, tTC: simUniforms.tTC,
+  uCalm: { value: 1 },
+}, U);
 
 const petalMat = new THREE.ShaderMaterial({
-  uniforms: U,
+  uniforms: renderUniforms,
   side: THREE.DoubleSide,
-  vertexShader: `
+  vertexShader: /* glsl */ `
     attribute vec2 aUV;
-    attribute float aTint;
-    attribute float aBend;
+    attribute vec2 aRef;
+    uniform sampler2D tPos, tRot, tAux, tTA, tTB, tTC;
+    uniform float uCalm;
     varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth;
+    ${RP.glsl.quat}
     void main() {
-      vec3 p = position;
+      vec4 P = texture2D(tPos, aRef);
+      if (P.w < -0.5) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
+      vec4 R = texture2D(tRot, aRef), A = texture2D(tAux, aRef);
+      vec4 TA = texture2D(tTA, aRef), TB = texture2D(tTB, aRef), TC = texture2D(tTC, aRef);
+
+      // heading · pendulum swing · tumble · lie flat
+      const vec4 qB = vec4(-0.70710678, 0.0, 0.0, 0.70710678);
+      vec4 qH = qaxis(vec3(0.0, 1.0, 0.0), R.z);
+      vec4 qAir = qmul(qmul(qmul(qH, qaxis(vec3(1.0, 0.0, 0.0), TA.w * sin(R.x) * uCalm)), qaxis(TC.xyz, R.y)), qB);
+      vec4 qRest = qmul(qmul(qH, TC.w > 0.5 ? vec4(0.0, 0.0, 1.0, 0.0) : vec4(0.0, 0.0, 0.0, 1.0)), qB);
+      if (dot(qAir, qRest) < 0.0) qRest = -qRest;
+      vec4 q = normalize(mix(qAir, qRest, A.y));
+
       // wind pressure curls the petal along its length and across
-      float b = aBend;
-      p.z += b * (0.42 * (aUV.y * aUV.y) - 0.18 * aUV.x * aUV.x);
+      float b = A.x;
+      vec3 p = position;
+      p.z += b * (0.42 * aUV.y * aUV.y - 0.18 * aUV.x * aUV.x);
       p.y -= b * 0.08 * aUV.y * aUV.y;
-      vec3 n = normal;
-      n.y -= b * 0.6 * aUV.y; n.x += b * 0.25 * aUV.x;
-      mat4 m = modelMatrix * instanceMatrix;
-      vec4 wp = m * vec4(p, 1.0);
-      vN = normalize(mat3(m) * n);
-      vV = cameraPosition - wp.xyz;
-      vUV = aUV; vTint = aTint;
-      vec4 mv = viewMatrix * wp;
+      vec3 n = normal; n.y -= b * 0.6 * aUV.y; n.x += b * 0.25 * aUV.x;
+
+      vec3 wp = qrot(q, p * TB.w * R.w) + P.xyz;
+      vN = qrot(q, n);
+      vV = cameraPosition - wp;
+      vUV = aUV; vTint = TC.w;
+      vec4 mv = viewMatrix * vec4(wp, 1.0);
       vDepth = -mv.z;
       gl_Position = projectionMatrix * mv;
     }`,
-  fragmentShader: `
+  fragmentShader: /* glsl */ `
     uniform vec3 uLightDir, uLight, uAmbient, uPale, uPink, uDeep, uBack, uFog;
     uniform float uFogNear, uFogFar, uEmit;
     varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth;
@@ -387,679 +318,146 @@ const petalMat = new THREE.ShaderMaterial({
       if (!gl_FrontFacing) n = -n;
       vec3 v = normalize(vV);
       vec3 L = normalize(uLightDir);
-      // colour: pale body, blush toward the claw and notch, per-petal tint
+      // pale body, blush toward the claw and the notch, per-petal tint
       float blush = 0.55 * (1.0 - smoothstep(0.0, 0.45, vUV.y)) + 0.35 * smoothstep(0.86, 1.0, vUV.y) * (1.0 - abs(vUV.x));
-      vec3 body = mix(uPale, uPink, 0.25 + 0.6 * vTint);
-      vec3 col = mix(body, uDeep, blush * (0.5 + 0.5 * vTint));
-      // faint veins
+      vec3 col = mix(mix(uPale, uPink, 0.25 + 0.6 * vTint), uDeep, blush * (0.5 + 0.5 * vTint));
       float vein = 0.5 + 0.5 * cos(vUV.x * 22.0 / (0.3 + vUV.y));
       col *= 1.0 - 0.035 * vein * smoothstep(0.1, 0.6, vUV.y);
       float ndl = dot(n, L);
       float diff = max(ndl, 0.0) * 0.8 + 0.2;
-      float back = max(-ndl, 0.0) * (0.55 + 0.45 * max(dot(-v, L), 0.0));
-      vec3 h = normalize(L + v);
-      float sheen = pow(max(dot(n, h), 0.0), 28.0) * 0.18;
+      float back = max(-ndl, 0.0) * (0.55 + 0.45 * max(dot(-v, L), 0.0));  // light through the petal
+      float sheen = pow(max(dot(n, normalize(L + v)), 0.0), 28.0) * 0.18;
       vec3 lit = col * (uAmbient + uLight * diff) + col * uBack * back * 0.85 + uLight * sheen + col * uEmit;
-      float f = smoothstep(uFogNear, uFogFar, vDepth);
-      gl_FragColor = vec4(mix(lit, uFog, f), 1.0);
+      gl_FragColor = vec4(mix(lit, uFog, smoothstep(uFogNear, uFogFar, vDepth)), 1.0);
     }`,
 });
-const petals = new THREE.InstancedMesh(geo, petalMat, N_MAX);
-petals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+const petals = new THREE.Mesh(petalGeo, petalMat);
 petals.frustumCulled = false;
-scene.add(petals);
-
-/* --- Ground --------------------------------------------------------- */
-const groundMat = new THREE.ShaderMaterial({
-  uniforms: U,
-  vertexShader: `
-    varying vec3 vW; varying float vDepth;
-    void main() { vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz; vec4 mv = viewMatrix * wp; vDepth = -mv.z; gl_Position = projectionMatrix * mv; }`,
-  fragmentShader: `
-    uniform vec3 uGround, uGroundB, uFog; uniform float uFogNear, uFogFar;
-    varying vec3 vW; varying float vDepth;
-    float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
-      return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
-    void main() {
-      float n = vn(vW.xz * 0.35) * 0.6 + vn(vW.xz * 1.7) * 0.4;
-      vec3 c = mix(uGroundB, uGround, n);
-      float f = smoothstep(uFogNear * 0.6, uFogFar * 0.9, vDepth);
-      gl_FragColor = vec4(mix(c, uFog, f), 1.0);
-    }`,
-});
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), groundMat);
-ground.rotation.x = -Math.PI / 2;
-scene.add(ground);
-
-/* --- Wind lines ----------------------------------------------------- */
-const SEGS = TRAIL_N * (TRAIL_LEN - 1);
-const trailPos = new Float32Array(SEGS * 2 * 3);
-const trailA = new Float32Array(SEGS * 2);
-const trailGeo = new THREE.BufferGeometry();
-trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3).setUsage(THREE.DynamicDrawUsage));
-trailGeo.setAttribute('aA', new THREE.BufferAttribute(trailA, 1).setUsage(THREE.DynamicDrawUsage));
-const trailMat = new THREE.ShaderMaterial({
-  uniforms: U, transparent: true, depthWrite: false,
-  vertexShader: `attribute float aA; varying float vA; varying float vDepth;
-    void main() { vA = aA; vec4 mv = modelViewMatrix * vec4(position, 1.0); vDepth = -mv.z; gl_Position = projectionMatrix * mv; }`,
-  fragmentShader: `uniform vec3 uTrail; uniform float uFogNear, uFogFar, uTrailOn; varying float vA; varying float vDepth;
-    void main() { float f = 1.0 - smoothstep(uFogNear, uFogFar, vDepth); gl_FragColor = vec4(uTrail, vA * f * 0.6 * uTrailOn); }`,
-});
-const trails = new THREE.LineSegments(trailGeo, trailMat);
-trails.frustumCulled = false;
-trails.visible = false;
-scene.add(trails);
-const hist = new Float32Array(TRAIL_N * TRAIL_LEN * 3);
-let histHead = 0, histAcc = 0;
+stage.scene.add(petals);
 
 /* ------------------------------------------------------------------ */
-/* Wind field: base + curl noise + gust fronts + vortices + strokes    */
+/* Wind lines: a ring buffer of recent positions for TRAIL_N petals     */
 /* ------------------------------------------------------------------ */
-const P = { base: 0, turb: 0, freq: 0.1, evo: 0.1, gustRate: 0, gustAmp: 0, vortRate: 0, vortStr: 0 };
-const sim = {
-  I: 0.3, It: 0.3, dir: 0, dirT: 0, dirX: 1, dirZ: 0,
-  advX: 0, advZ: 0, evoT: 0, t: 0,
-  density: 1, drift: false, paused: false, lines: false,
+const trailUniforms = {
+  tPosNow: { value: null }, tRotNow: { value: null }, uHead: { value: 0 }, uTexSize: { value: SIZE },
 };
-const gusts = [], vortices = [], blobs = [];
-const Wv = new Float32Array(3);
+const trailSim = new RP.GPGPU(stage.renderer, TRAIL_LEN, TRAIL_N, ['tTrail'], /* glsl */ `
+  precision highp float; precision highp int;
+  uniform sampler2D tTrail, tPosNow, tRotNow; uniform float uHead, uTexSize;
+  in vec2 vUv;
+  layout(location = 0) out vec4 o;
+  void main() {
+    ivec2 pc = ivec2(gl_FragCoord.xy);   // x: time column, y: trail
+    if (pc.x == int(uHead)) {
+      int s = int(uTexSize);
+      ivec2 p = ivec2(pc.y % s, pc.y / s);
+      vec4 P = texelFetch(tPosNow, p, 0);
+      o = vec4(P.xyz, P.w < -0.5 ? 0.0 : texelFetch(tRotNow, p, 0).w);
+    } else o = texelFetch(tTrail, pc, 0);
+  }`, trailUniforms, [new Float32Array(TRAIL_LEN * TRAIL_N * 4)]);
 
-function updateParams(I) {
-  P.base = 0.12 + 8.5 * Math.pow(I, 1.6);
-  P.turb = 0.3 + 3.4 * Math.pow(I, 1.15);
-  P.freq = 0.085 + 0.05 * I;
-  P.evo = 0.06 + 0.3 * I;
-  P.gustRate = I < 0.2 ? 0 : (I - 0.2) * 1.5;
-  P.gustAmp = 2 + 10 * I;
-  P.vortRate = I < 0.38 ? 0 : (I - 0.38) * 1.4;
-  P.vortStr = 3 + 9 * I;
-}
-
-const EPS = 0.35;
-function psiX(x, y, z) { return noise3(x + sim.evoT, y, z + 31.4); }
-function psiY(x, y, z) { return noise3(x - 17.1, y + sim.evoT, z); }
-function psiZ(x, y, z) { return noise3(x, y - 41.7, z - sim.evoT); }
-
-function windAt(x, y, z) {
-  const dX = sim.dirX, dZ = sim.dirZ;
-  const yy = y < 0 ? 0 : y;
-  const prof = 0.5 + 0.5 * Math.min(1, yy / H);
-  let wx = dX * P.base * prof, wy = 0, wz = dZ * P.base * prof;
-
-  // curl noise, frozen turbulence carried downwind
-  const f = P.freq;
-  const qx = x * f - sim.advX, qy = y * f, qz = z * f - sim.advZ;
-  const px0 = psiX(qx, qy, qz), py0 = psiY(qx, qy, qz), pz0 = psiZ(qx, qy, qz);
-  const dpz_dy = (psiZ(qx, qy + EPS, qz) - pz0);
-  const dpy_dz = (psiY(qx, qy, qz + EPS) - py0);
-  const dpx_dz = (psiX(qx, qy, qz + EPS) - px0);
-  const dpz_dx = (psiZ(qx + EPS, qy, qz) - pz0);
-  const dpy_dx = (psiY(qx + EPS, qy, qz) - py0);
-  const dpx_dy = (psiX(qx, qy + EPS, qz) - px0);
-  const amp = P.turb * 0.42 / EPS;
-  const near = smooth(0, 1.6, yy);
-  wx += (dpz_dy - dpy_dz) * amp;
-  let cy = (dpx_dz - dpz_dx) * amp;
-  wy += cy * (0.35 + 0.65 * near);
-  wz += (dpy_dx - dpx_dy) * amp * 0.8;
-
-  // gust fronts: sharp leading edge, long tail, uplift at the front
-  const s = x * dX + z * dZ, perp = -x * dZ + z * dX;
-  for (let k = 0; k < gusts.length; k++) {
-    const g = gusts[k];
-    const d = s - g.front;
-    const e = d > 0 ? Math.exp(-d * d * 0.5) : Math.exp(d / g.width);
-    if (e < 0.004) continue;
-    const m = (0.6 + 0.4 * Math.sin(perp * 0.21 + g.ph)) * (0.55 + 0.45 * prof);
-    const a = g.amp * g.env * e * m;
-    const veer = a * 0.28 * Math.sin(g.ph * 1.7 + s * 0.13 + perp * 0.05);
-    wx += dX * a - dZ * veer;
-    wz += dZ * a + dX * veer;
-    wy += a * (d > 0 ? 0.22 : 0.06) * (0.4 + near);
-  }
-
-  // vortices (Lamb–Oseen core, localised)
-  for (let k = 0; k < vortices.length; k++) {
-    const v = vortices[k];
-    const dx = x - v.x, dy = y - v.y, dz = z - v.z;
-    const ax = v.ax, ay = v.ay, az = v.az;
-    const axial = dx * ax + dy * ay + dz * az;
-    const rx = dx - ax * axial, ry = dy - ay * axial, rz = dz - az * axial;
-    const r2 = rx * rx + ry * ry + rz * rz;
-    const R2 = v.R * v.R;
-    const loc = Math.exp(-r2 / (9 * R2) - (axial * axial) / (16 * R2));
-    if (loc < 0.003) continue;
-    const kk = v.s * v.env * (1 - Math.exp(-r2 / R2)) / (r2 + 1e-3) * loc;
-    wx += kk * (ay * rz - az * ry);
-    wy += kk * (az * rx - ax * rz);
-    wz += kk * (ax * ry - ay * rx);
-    const lift = v.lift * v.env * Math.exp(-r2 / R2) * loc;
-    wx += ax * lift; wy += ay * lift; wz += az * lift;
-  }
-
-  // pointer strokes
-  for (let k = 0; k < blobs.length; k++) {
-    const b = blobs[k];
-    const dx = x - b.x, dy = y - b.y, dz = (z - b.z) * 0.3;
-    const q = (dx * dx + dy * dy + dz * dz) / (b.R * b.R);
-    if (q > 6) continue;
-    const fall = 1 - b.age / b.life;
-    const g = Math.exp(-q) * fall * fall;
-    wx += b.vx * g; wy += b.vy * g; wz += b.vz * g;
-  }
-
-  Wv[0] = wx; Wv[1] = wy; Wv[2] = wz;
-}
-
-function spawnGust() {
-  const dX = sim.dirX, dZ = sim.dirZ;
-  const sMax = W * Math.abs(dX) + 12 * Math.abs(dZ) + 3;
-  const g = {
-    front: -sMax - 3, end: 0, speed: P.base * 1.3 + rand(2.5, 4.5),
-    amp: P.gustAmp * rand(0.6, 1.3), width: rand(4, 10), ph: rand(0, 6.28), env: 0, age: 0,
-  };
-  g.end = sMax + g.width * 3;
-  gusts.push(g);
-  // a rolling eddy rides behind strong gust fronts
-  if (Math.random() < sim.I * 0.9) {
-    const sign = Math.random() < 0.5 ? -1 : 1;
-    const perpOff = rand(-10, 10);
-    vortices.push({
-      x: dX * (g.front - 2) - dZ * perpOff, y: rand(1.8, 6.5), z: dZ * (g.front - 2) + dX * perpOff,
-      ax: -dZ * sign, ay: 0, az: dX * sign,
-      vx: dX * g.speed * 0.92, vz: dZ * g.speed * 0.92,
-      s: P.vortStr * rand(0.7, 1.2), R: rand(1.4, 2.8), lift: 0,
-      age: 0, life: (g.end - g.front) / g.speed, env: 0,
-    });
-  }
-}
-
-function spawnVortex(x, y, z, opts = {}) {
-  const vertical = opts.vertical ?? Math.random() < 0.4;
-  let ax, ay, az;
-  if (opts.axis) [ax, ay, az] = opts.axis;
-  else if (vertical) { ax = rand(-0.25, 0.25); ay = 1; az = rand(-0.25, 0.25); }
-  else { const sgn = Math.random() < 0.5 ? -1 : 1; ax = -sim.dirZ * sgn + rand(-0.3, 0.3); ay = rand(-0.2, 0.2); az = sim.dirX * sgn + rand(-0.3, 0.3); }
-  const n = Math.hypot(ax, ay, az); ax /= n; ay /= n; az /= n;
-  vortices.push({
-    x, y, z, ax, ay, az,
-    vx: opts.vx ?? sim.dirX * P.base * 0.7, vz: opts.vz ?? sim.dirZ * P.base * 0.7,
-    s: (opts.s ?? P.vortStr * rand(0.6, 1.2)) * (Math.random() < 0.5 && !opts.s ? -1 : 1),
-    R: opts.R ?? rand(1.2, 2.8), lift: opts.lift ?? (vertical ? rand(0.8, 2.2) : 0),
-    age: 0, life: opts.life ?? rand(3, 7), env: 0,
-  });
-}
-
-function stepField(dt) {
-  sim.advX += sim.dirX * P.base * 0.8 * dt * P.freq;
-  sim.advZ += sim.dirZ * P.base * 0.8 * dt * P.freq;
-  sim.evoT += P.evo * dt;
-
-  if (Math.random() < P.gustRate * dt && gusts.length < 7) spawnGust();
-  if (Math.random() < P.vortRate * dt && vortices.length < 12) {
-    spawnVortex(rand(-W * 0.7, W * 0.7) - sim.dirX * 6, rand(1.2, 7), rand(-9, 5));
-  }
-  for (let k = gusts.length - 1; k >= 0; k--) {
-    const g = gusts[k];
-    g.age += dt; g.front += g.speed * dt;
-    g.env = Math.min(1, g.age / 1.2) * (1 - smooth(g.end - 6, g.end, g.front));
-    if (g.front > g.end) gusts.splice(k, 1);
-  }
-  for (let k = vortices.length - 1; k >= 0; k--) {
-    const v = vortices[k];
-    v.age += dt; v.x += v.vx * dt; v.z += v.vz * dt;
-    v.env = Math.sin(Math.PI * clamp(v.age / v.life, 0, 1));
-    if (v.age > v.life) vortices.splice(k, 1);
-  }
-  for (let k = blobs.length - 1; k >= 0; k--) {
-    const b = blobs[k];
-    b.age += dt; b.x += b.vx * dt * 0.25; b.y += b.vy * dt * 0.25;
-    if (b.age > b.life) blobs.splice(k, 1);
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* Petals                                                              */
-/* ------------------------------------------------------------------ */
-const AIR = 0, GROUND = 1, DEAD = 2;
-const px = new Float32Array(N_MAX), py = new Float32Array(N_MAX), pz = new Float32Array(N_MAX);
-const vx = new Float32Array(N_MAX), vy = new Float32Array(N_MAX), vz = new Float32Array(N_MAX);
-const ph = new Float32Array(N_MAX), fq = new Float32Array(N_MAX), swA = new Float32Array(N_MAX), glA = new Float32Array(N_MAX);
-const fallV = new Float32Array(N_MAX), resp = new Float32Array(N_MAX), size = new Float32Array(N_MAX);
-const spin = new Float32Array(N_MAX), spin0 = new Float32Array(N_MAX), spinK = new Float32Array(N_MAX);
-const sax = new Float32Array(N_MAX), say = new Float32Array(N_MAX), saz = new Float32Array(N_MAX);
-const head = new Float32Array(N_MAX), yawR = new Float32Array(N_MAX);
-const st = new Uint8Array(N_MAX).fill(DEAD);
-const tmr = new Float32Array(N_MAX), rel = new Float32Array(N_MAX), scl = new Float32Array(N_MAX);
-const qx = new Float32Array(N_MAX), qy = new Float32Array(N_MAX), qz = new Float32Array(N_MAX), qw = new Float32Array(N_MAX).fill(1);
-const tintArr = aTint.array, bendArr = aBend.array;
-
-function initTraits(i) {
-  fallV[i] = rand(0.55, 1.05);
-  resp[i] = rand(1.6, 4.2);
-  fq[i] = rand(1.6, 3.2);
-  swA[i] = rand(0.35, 0.85);
-  glA[i] = rand(0.25, 0.75);
-  ph[i] = rand(0, 6.28);
-  spin0[i] = rand(0.15, 1.1) * (Math.random() < 0.5 ? -1 : 1);
-  spinK[i] = rand(0.5, 1.4);
-  spin[i] = rand(0, 6.28);
-  let ax = rand(-1, 1), ay = rand(-0.4, 0.4), az = rand(-1, 1);
-  const n = Math.hypot(ax, ay, az) || 1; sax[i] = ax / n; say[i] = ay / n; saz[i] = az / n;
-  head[i] = rand(0, 6.28);
-  yawR[i] = rand(-0.35, 0.35);
-  size[i] = rand(0.13, 0.23);
-  tintArr[i] = Math.pow(Math.random(), 1.3);
-  aTint.needsUpdate = true;
-  rel[i] = 0;
-}
-
-function spawn(i, anywhere) {
-  initTraits(i);
-  st[i] = AIR;
-  scl[i] = anywhere ? 1 : 0;
-  if (anywhere) {
-    px[i] = rand(-W, W); py[i] = rand(0.3, H); pz[i] = rand(Z0, Z1);
-  } else {
-    const sideP = clamp((P.base - 0.8) / 5, 0, 0.88);
-    if (Math.random() < sideP) {
-      // enter from the upwind faces of the box
-      let x = rand(-W, W), z = rand(Z0, Z1);
-      const dX = sim.dirX, dZ = sim.dirZ;
-      const tx = dX > 1e-3 ? (x + W) / dX : dX < -1e-3 ? (W - x) / -dX : 1e9;
-      const tz = dZ > 1e-3 ? (z - Z0) / dZ : dZ < -1e-3 ? (Z1 - z) / -dZ : 1e9;
-      const t = Math.min(tx, tz) + rand(0.5, 3);
-      px[i] = x - dX * t; pz[i] = z - dZ * t; py[i] = rand(0.4, H + 1);
-    } else {
-      const shift = Math.min(MARGIN - 0.5, P.base * 1.2);
-      px[i] = rand(-W, W) - sim.dirX * shift; pz[i] = rand(Z0, Z1) - sim.dirZ * shift; py[i] = H + rand(0, 2);
-    }
-  }
-  windAt(px[i], py[i], pz[i]);
-  vx[i] = Wv[0]; vy[i] = Wv[1] - fallV[i]; vz[i] = Wv[2];
-  if (i < TRAIL_N) resetTrail(i);
-}
-
-function resetTrail(i) {
-  const o = i * TRAIL_LEN * 3;
-  for (let k = 0; k < TRAIL_LEN; k++) { hist[o + k*3] = px[i]; hist[o + k*3 + 1] = py[i]; hist[o + k*3 + 2] = pz[i]; }
-}
-
-function settle(i) {
-  st[i] = GROUND;
-  py[i] = 0.012 + Math.random() * 0.01;
-  vx[i] = vy[i] = vz[i] = 0;
-  tmr[i] = rand(9, 24);
-}
-
-function launch(i) {
-  st[i] = AIR;
-  windAt(px[i], 0.3, pz[i]);
-  vx[i] = Wv[0] * 0.5; vz[i] = Wv[2] * 0.5; vy[i] = rand(1.2, 3.5);
-  py[i] = 0.05;
-  spin[i] = rand(0, 6.28);
-  if (i < TRAIL_N) resetTrail(i);
-}
-
-const qH = new THREE.Quaternion(), qS = new THREE.Quaternion(), qT = new THREE.Quaternion(), qB = new THREE.Quaternion();
-const qCur = new THREE.Quaternion(), qGoal = new THREE.Quaternion(), qFlat = new THREE.Quaternion();
-const AX_Y = new THREE.Vector3(0, 1, 0), AX_X = new THREE.Vector3(1, 0, 0), AX_Z = new THREE.Vector3(0, 0, 1), tmpAx = new THREE.Vector3();
-qB.setFromAxisAngle(AX_X, -Math.PI / 2);
-const mtx = new THREE.Matrix4(), vPos = new THREE.Vector3(), vScl = new THREE.Vector3();
-const matArr = petals.instanceMatrix.array;
-
-let groundCount = 0;
-
-function stepPetals(dt) {
-  const target = Math.max(TRAIL_N + 10, Math.min(N_MAX, Math.round(BASE_COUNT * sim.density * (0.55 + 0.8 * sim.I))));
-  const lift = 2.6;
-  const calm = 1 - 0.55 * sim.I;
-  let hi = 0, gc = 0;
-  const groundCap = target * 0.35;
-
-  for (let i = 0; i < N_MAX; i++) {
-    let s = st[i];
-    if (s === DEAD) {
-      if (i < target) { spawn(i, false); s = AIR; }
-      else continue;
-    }
-
-    if (s === AIR) {
-      windAt(px[i], py[i], pz[i]);
-      const wx = Wv[0], wy = Wv[1], wz = Wv[2];
-
-      // flutter: pendulum glide + tumble driven by relative airflow
-      const r = rel[i];
-      ph[i] += dt * fq[i] * (1 + 0.12 * r);
-      const sn = Math.sin(ph[i]), cs = Math.cos(ph[i]);
-      head[i] += dt * yawR[i] * (1 + 0.3 * r);
-      const h = head[i];
-      const gx = Math.sin(h) * glA[i] * cs * calm, gz = Math.cos(h) * glA[i] * cs * calm;
-      const fall = fallV[i] * (0.7 + 0.6 * sn * sn);
-
-      const tx = wx + gx, ty = wy - fall, tz = wz + gz;
-      const a = 1 - Math.exp(-dt * resp[i]);
-      vx[i] += (tx - vx[i]) * a; vy[i] += (ty - vy[i]) * a; vz[i] += (tz - vz[i]) * a;
-      px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt;
-
-      const rx = wx - vx[i], ry = wy - vy[i], rz = wz - vz[i];
-      const rr = Math.sqrt(rx * rx + ry * ry + rz * rz);
-      rel[i] += (rr - rel[i]) * (1 - Math.exp(-dt * 4));
-      spin[i] += dt * (spin0[i] * (0.4 + 0.6 * calm) + Math.sign(spin0[i]) * rel[i] * spinK[i] * 1.3);
-
-      qH.setFromAxisAngle(AX_Y, h);
-      qS.setFromAxisAngle(AX_X, swA[i] * sn * calm);
-      tmpAx.set(sax[i], say[i], saz[i]);
-      qT.setFromAxisAngle(tmpAx, spin[i]);
-      qCur.copy(qH).multiply(qS).multiply(qT).multiply(qB);
-      qx[i] = qCur.x; qy[i] = qCur.y; qz[i] = qCur.z; qw[i] = qCur.w;
-
-      bendArr[i] += (clamp((rel[i] - 0.9) / 5, 0, 1) - bendArr[i]) * (1 - Math.exp(-dt * 6));
-      if (scl[i] < 1) scl[i] = Math.min(1, scl[i] + dt * 1.6);
-
-      if (py[i] < 0.01) {
-        settle(i);
-      } else if (px[i] < -W - MARGIN - 4 || px[i] > W + MARGIN + 4 || pz[i] < Z0 - MARGIN - 4 || pz[i] > Z1 + MARGIN || py[i] > H + 8) {
-        if (i < target) spawn(i, false); else { st[i] = DEAD; continue; }
-      }
-    } else { // GROUND
-      gc++;
-      windAt(px[i], 0.3, pz[i]);
-      const hs = Math.hypot(Wv[0], Wv[2]);
-      if (hs > lift && Math.random() < dt * (hs - lift) * 0.7 && i < target) {
-        launch(i);
-      } else {
-        if (hs > lift * 0.55) { // skitter along the ground
-          const k = (hs - lift * 0.55) * 0.04 * dt;
-          px[i] += Wv[0] * k; pz[i] += Wv[2] * k;
-        }
-        tmr[i] -= dt * (i >= target || groundCount > groundCap ? 4 : 1);
-        bendArr[i] *= 0.9;
-        // ease into lying flat (face up or down by tint)
-        qH.setFromAxisAngle(AX_Y, head[i]);
-        qFlat.setFromAxisAngle(AX_Z, tintArr[i] > 0.5 ? Math.PI : 0);
-        qGoal.copy(qH).multiply(qFlat).multiply(qB);
-        qCur.set(qx[i], qy[i], qz[i], qw[i]).slerp(qGoal, 1 - Math.exp(-dt * 10));
-        qx[i] = qCur.x; qy[i] = qCur.y; qz[i] = qCur.z; qw[i] = qCur.w;
-        if (tmr[i] < 1.5) scl[i] = Math.max(0, tmr[i] / 1.5);
-        if (tmr[i] <= 0) { if (i < target) spawn(i, false); else { st[i] = DEAD; continue; } }
-      }
-    }
-    hi = i;
-  }
-  groundCount = gc;
-  return hi + 1;
-}
-
-function writeInstances(count) {
-  for (let i = 0; i < count; i++) {
-    const o = i * 16;
-    if (st[i] === DEAD) { for (let k = 0; k < 16; k++) matArr[o + k] = 0; continue; }
-    qCur.set(qx[i], qy[i], qz[i], qw[i]);
-    vPos.set(px[i], py[i], pz[i]);
-    const s = size[i] * scl[i];
-    vScl.set(s, s, s);
-    mtx.compose(vPos, qCur, vScl);
-    mtx.toArray(matArr, o);
-  }
-  petals.count = count;
-  petals.instanceMatrix.needsUpdate = true;
-  aBend.needsUpdate = true;
-}
-
-function stepTrails(dt) {
-  histAcc += dt;
-  if (histAcc >= 1 / 24) {
-    histAcc = 0;
-    histHead = (histHead + 1) % TRAIL_LEN;
-    for (let i = 0; i < TRAIL_N; i++) {
-      const o = (i * TRAIL_LEN + histHead) * 3;
-      hist[o] = px[i]; hist[o + 1] = py[i]; hist[o + 2] = pz[i];
-    }
-  }
-  if (!sim.lines) return;
-  let w = 0, wa = 0;
-  for (let i = 0; i < TRAIL_N; i++) {
-    const base = i * TRAIL_LEN;
-    const vis = st[i] === DEAD ? 0 : scl[i];
-    let prev = histHead;
-    // newest point is the live position
-    let ax = px[i], ay = py[i], az = pz[i];
-    for (let k = 1; k < TRAIL_LEN; k++) {
-      const idx = (histHead - k + 1 + TRAIL_LEN) % TRAIL_LEN;
-      const o = (base + idx) * 3;
-      const bx = hist[o], by = hist[o + 1], bz = hist[o + 2];
-      const a0 = Math.pow(1 - (k - 1) / TRAIL_LEN, 1.6) * vis, a1 = Math.pow(1 - k / TRAIL_LEN, 1.6) * vis;
-      trailPos[w++] = ax; trailPos[w++] = ay; trailPos[w++] = az;
-      trailPos[w++] = bx; trailPos[w++] = by; trailPos[w++] = bz;
-      trailA[wa++] = a0; trailA[wa++] = a1;
-      ax = bx; ay = by; az = bz;
-    }
-  }
-  trailGeo.attributes.position.needsUpdate = true;
-  trailGeo.attributes.aA.needsUpdate = true;
-}
-
-/* ------------------------------------------------------------------ */
-/* Scene palette                                                       */
-/* ------------------------------------------------------------------ */
-let sceneKey = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day';
-function applyScene(key, instant) {
-  sceneKey = key;
-  const S = SCENES[key];
-  stage.style.background = S.sky;
-  glowEl.style.background = S.glow;
-  sceneTargets.uLight.setRGB(...S.light);
-  sceneTargets.uAmbient.setRGB(...S.ambient);
-  sceneTargets.uPale.set(S.pale); sceneTargets.uPink.set(S.pink); sceneTargets.uDeep.set(S.deep);
-  sceneTargets.uBack.setRGB(...S.back);
-  sceneTargets.uFog.set(S.fog); sceneTargets.uGround.set(S.ground); sceneTargets.uGroundB.set(S.groundB);
-  sceneTargets.uTrail.set(S.trail);
-  lightDirTarget.set(...S.lightDir).normalize();
-  fogNearT = S.fogNear; fogFarT = S.fogFar; emitT = S.emit;
-  if (instant) {
-    for (const k in sceneTargets) U[k].value.copy(sceneTargets[k]);
-    U.uLightDir.value.copy(lightDirTarget); U.uFogNear.value = fogNearT; U.uFogFar.value = fogFarT; U.uEmit.value = emitT;
-  }
-  document.querySelectorAll('#scenes button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === key)));
-}
-function easeScene(dt) {
-  const a = 1 - Math.exp(-dt * 1.5);
-  for (const k in sceneTargets) U[k].value.lerp(sceneTargets[k], a);
-  U.uLightDir.value.lerp(lightDirTarget, a).normalize();
-  U.uFogNear.value += (fogNearT - U.uFogNear.value) * a;
-  U.uFogFar.value += (fogFarT - U.uFogFar.value) * a;
-  U.uEmit.value += (emitT - U.uEmit.value) * a;
-  U.uTrailOn.value += ((sim.lines ? 1 : 0) - U.uTrailOn.value) * (1 - Math.exp(-dt * 4));
-  trails.visible = U.uTrailOn.value > 0.01;
-}
-
-/* ------------------------------------------------------------------ */
-/* UI                                                                  */
-/* ------------------------------------------------------------------ */
-const $ = id => document.getElementById(id);
-const presetsEl = $('presets'), intensityEl = $('intensity'), dirEl = $('dir'), densityEl = $('density');
-PRESETS.forEach((p, n) => {
-  const b = document.createElement('button');
-  b.type = 'button'; b.dataset.i = p.I;
-  b.innerHTML = `<span>${p.name}</span><small>${n + 1}</small>`;
-  b.title = `${p.name} (key ${n + 1})`;
-  b.addEventListener('click', () => setTarget(p.I, true));
-  presetsEl.appendChild(b);
-});
-Object.entries(SCENES).forEach(([k, S]) => {
-  const b = document.createElement('button');
-  b.type = 'button'; b.dataset.k = k; b.textContent = S.label;
-  b.addEventListener('click', () => applyScene(k));
-  $('scenes').appendChild(b);
-});
-
-function setTarget(I, stopDrift) {
-  sim.It = clamp(I, 0, 1);
-  intensityEl.value = sim.It.toFixed(2);
-  $('intensityOut').textContent = sim.It.toFixed(2);
-  if (stopDrift) setDrift(false);
-  presetsEl.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(!sim.drift && Math.abs(+b.dataset.i - sim.It) < 0.03)));
-}
-function setDrift(on) {
-  sim.drift = on;
-  $('drift').setAttribute('aria-pressed', String(on));
-  if (on) presetsEl.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false'));
-}
-const DIR_WORDS = ['right', 'away, right', 'away', 'away, left', 'left', 'toward you, left', 'toward you', 'toward you, right'];
-function setDir(deg, fromUser) {
-  sim.dirT = deg;
-  dirEl.value = Math.round(deg);
-  const n = ((Math.round(deg / 45) % 8) + 8) % 8;
-  $('dirOut').innerHTML = `<span class="dirarrow" style="transform: rotate(${-deg}deg)">→</span> ${DIR_WORDS[n]}`;
-  if (fromUser) sim.dirBase = deg;
-}
-intensityEl.addEventListener('input', () => setTarget(+intensityEl.value, true));
-dirEl.addEventListener('input', () => setDir(+dirEl.value, true));
-densityEl.addEventListener('input', () => { sim.density = +densityEl.value; $('densityOut').textContent = Math.round(sim.density * 100) + '%'; });
-$('drift').addEventListener('click', () => setDrift(!sim.drift));
-$('lines').addEventListener('click', () => { sim.lines = !sim.lines; $('lines').setAttribute('aria-pressed', String(sim.lines)); });
-$('pause').addEventListener('click', togglePause);
-function togglePause() { sim.paused = !sim.paused; $('pause').setAttribute('aria-pressed', String(sim.paused)); $('pause').textContent = sim.paused ? 'Resume' : 'Pause'; }
-$('more').addEventListener('click', () => setAdvanced($('advanced').hidden));
-function setAdvanced(open) {
-  $('advanced').hidden = !open;
-  $('more').textContent = open ? 'Less' : 'More';
-  $('more').setAttribute('aria-expanded', String(open));
-}
-window.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT' && e.key !== ' ') return;
-  if (e.key >= '1' && e.key <= '6') setTarget(PRESETS[+e.key - 1].I, true);
-  else if (e.key === '0') setDrift(!sim.drift);
-  else if (e.key === 'l' || e.key === 'L') $('lines').click();
-  else if (e.key === ' ') { e.preventDefault(); togglePause(); }
-});
-
-/* Pointer: drag to blow, tap for a whirl */
-const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit = new THREE.Vector3();
-let drag = null;
-function worldAt(e) {
-  const r = renderer.domElement.getBoundingClientRect();
-  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  ray.setFromCamera(ndc, camera);
-  return ray.ray.intersectPlane(plane, hit) ? hit.clone() : null;
-}
-stage.addEventListener('pointerdown', e => {
-  const p = worldAt(e); if (!p) return;
-  stage.setPointerCapture(e.pointerId);
-  drag = { sx: e.clientX, sy: e.clientY, t0: performance.now(), last: p, lt: performance.now(), moved: 0 };
-});
-stage.addEventListener('pointermove', e => {
-  if (!drag) return;
-  const now = performance.now();
-  drag.moved = Math.max(drag.moved, Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy));
-  if (now - drag.lt < 28) return;
-  const p = worldAt(e); if (!p) return;
-  const dt = (now - drag.lt) / 1000;
-  let bvx = (p.x - drag.last.x) / dt, bvy = (p.y - drag.last.y) / dt;
-  const sp = Math.hypot(bvx, bvy), cap = 16;
-  if (sp > cap) { bvx *= cap / sp; bvy *= cap / sp; }
-  if (sp > 0.5 && blobs.length < 40) blobs.push({ x: p.x, y: p.y, z: 0, vx: bvx * 0.9, vy: bvy * 0.9, vz: -sp * 0.05, R: 2.0, age: 0, life: 1.5 });
-  drag.last = p; drag.lt = now;
-});
-function endDrag(e) {
-  if (!drag) return;
-  if (drag.moved < 8 && performance.now() - drag.t0 < 350) {
-    const p = worldAt(e);
-    if (p && vortices.length < 16) spawnVortex(p.x, Math.max(0.8, p.y), 0, { axis: [0, 0, 1], s: 9 * (Math.random() < 0.5 ? -1 : 1), R: 1.7, life: 4.5, lift: 0, vx: sim.dirX * P.base * 0.4, vz: 0 });
-  }
-  drag = null;
-}
-stage.addEventListener('pointerup', endDrag);
-stage.addEventListener('pointercancel', () => { drag = null; });
-
-/* Readout */
-const condEl = $('cond'), speedEl = $('speed'), bftEl = $('bft'), meterEl = $('meter');
-let probe = 0, readAcc = 0;
-function updateReadout(dt) {
-  windAt(0, 3, 2);
-  const m = Math.hypot(Wv[0], Wv[2]);
-  probe += (m - probe) * (1 - Math.exp(-dt * 3));
-  readAcc += dt;
-  if (readAcc < 0.2) return;
-  readAcc = 0;
-  let best = PRESETS[0];
-  for (const p of PRESETS) if (Math.abs(p.I - sim.I) < Math.abs(best.I - sim.I)) best = p;
-  const label = (sim.drift ? 'Drifting · ' : '') + best.name;
-  if (condEl.textContent !== label) condEl.textContent = label;
-  speedEl.textContent = probe.toFixed(1) + ' m/s';
-  let b = 0; while (probe >= BEAUFORT[b][0]) b++;
-  bftEl.textContent = `Beaufort ${b} · ${BEAUFORT[b][1]}${gusts.length ? ' · gusting' : ''}`;
-  meterEl.style.width = (4 + sim.I * 96).toFixed(1) + '%';
-}
-
-/* ------------------------------------------------------------------ */
-/* Loop                                                                */
-/* ------------------------------------------------------------------ */
-function resize() {
-  const w = stage.clientWidth, h = stage.clientHeight;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.fov = camera.aspect < 1 ? 66 : 50;
-  camera.updateProjectionMatrix();
-}
-window.addEventListener('resize', resize);
-
-let last = performance.now(), driftT = Math.random() * 100;
-sim.dirBase = 0;
-function frame(now) {
-  requestAnimationFrame(frame);
-  let dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
-  easeScene(dt);
-  if (!sim.paused) {
-    sim.t += dt;
-    if (sim.drift) {
-      driftT += dt;
-      const n = noise3(driftT * 0.028, 3.7, 0) * 0.75 + noise3(driftT * 0.09, 9.1, 4) * 0.25;
-      setTarget(clamp(0.42 + n * 0.75, 0, 1), false);
-      setDir(sim.dirBase + noise3(driftT * 0.02, 1.3, 8) * 35, false);
-    }
-    // intensity and direction ease, so every change flows rather than snaps
-    sim.I += (sim.It - sim.I) * (1 - Math.exp(-dt / 2.4));
-    let dd = ((sim.dirT - sim.dir + 540) % 360) - 180;
-    sim.dir += dd * (1 - Math.exp(-dt / 1.8));
-    const rad = sim.dir * Math.PI / 180;
-    sim.dirX = Math.cos(rad); sim.dirZ = -Math.sin(rad);
-    updateParams(sim.I);
-    stepField(dt);
-    const count = stepPetals(dt);
-    writeInstances(count);
-    stepTrails(dt);
-    updateReadout(dt);
-  }
-  renderer.render(scene, camera);
-}
-
-/* boot */
-const startI = REDUCED ? PRESETS[1].I : PRESETS[2].I;
-sim.I = sim.It = startI;
-updateParams(sim.I);
-setTarget(startI, false);
-setDir(0, true);
-applyScene(sceneKey, true);
-if (NARROW) setAdvanced(false);
-resize();
-// opening frame: petals already mid-air, a few resting on the ground
+const lineGeo = new THREE.BufferGeometry();
 {
-  const n = Math.round(BASE_COUNT * (0.55 + 0.8 * sim.I));
-  for (let i = 0; i < n; i++) {
-    spawn(i, true);
-    if (i > TRAIL_N && Math.random() < 0.18) {
-      px[i] = rand(-W, W); pz[i] = rand(Z0, 6); settle(i);
-      tmr[i] = rand(4, 24);
-      qH.setFromAxisAngle(AX_Y, head[i]); qCur.copy(qH).multiply(qB);
-      qx[i] = qCur.x; qy[i] = qCur.y; qz[i] = qCur.z; qw[i] = qCur.w;
-    }
+  const segs = TRAIL_N * (TRAIL_LEN - 1);
+  const a = new Float32Array(segs * 2 * 3);
+  let o = 0;
+  for (let i = 0; i < TRAIL_N; i++) for (let k = 0; k < TRAIL_LEN - 1; k++) {
+    a[o++] = i; a[o++] = k; a[o++] = k + 1;
+    a[o++] = i; a[o++] = k + 1; a[o++] = k;
   }
-  writeInstances(n);
+  lineGeo.setAttribute('position', new THREE.BufferAttribute(a, 3)); // (trail, sample, other end)
 }
-requestAnimationFrame(frame);
+const lineMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  uniforms: Object.assign({
+    tTrail: { value: null }, tPos: renderUniforms.tPos, tRot: renderUniforms.tRot,
+    uHead: { value: 0 }, uLen: { value: TRAIL_LEN }, uTrailN: { value: TRAIL_N }, uTexSize: { value: SIZE }, uOn: { value: 0 },
+  }, U),
+  vertexShader: /* glsl */ `
+    uniform sampler2D tTrail, tPos, tRot; uniform float uHead, uLen, uTrailN, uTexSize;
+    varying float vA; varying float vDepth;
+    vec4 sampleAt(float i, float k) {
+      if (k < 0.5) { // newest point is the live particle
+        vec2 uv = vec2((mod(i, uTexSize) + 0.5) / uTexSize, (floor(i / uTexSize) + 0.5) / uTexSize);
+        vec4 P = texture2D(tPos, uv);
+        return vec4(P.xyz, P.w < -0.5 ? 0.0 : texture2D(tRot, uv).w);
+      }
+      float col = mod(uHead - k + 1.0 + uLen, uLen);
+      return texture2D(tTrail, vec2((col + 0.5) / uLen, (i + 0.5) / uTrailN));
+    }
+    void main() {
+      vec4 a = sampleAt(position.x, position.y), b = sampleAt(position.x, position.z);
+      float jump = step(2.5, distance(a.xyz, b.xyz));      // respawned: don't draw the leap
+      vA = pow(1.0 - position.y / uLen, 1.6) * a.w * b.w * (1.0 - jump);
+      vec4 mv = viewMatrix * vec4(a.xyz, 1.0);
+      vDepth = -mv.z;
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uTrail; uniform float uFogNear, uFogFar, uOn;
+    varying float vA; varying float vDepth;
+    void main() { gl_FragColor = vec4(uTrail, vA * (1.0 - smoothstep(uFogNear, uFogFar, vDepth)) * 0.6 * uOn); }`,
+});
+const lines = new THREE.LineSegments(lineGeo, lineMat);
+lines.frustumCulled = false;
+lines.visible = false;
+stage.scene.add(lines);
+let linesOn = false, trailHead = 0, trailAcc = 0;
+
+/* ------------------------------------------------------------------ */
+/* Controls and loop                                                   */
+/* ------------------------------------------------------------------ */
+let density = 1, drawCount = 0, frameNo = 0;
+const targetCount = () => Math.min(N, Math.max(TRAIL_N + 16, Math.round(BASE * density * (0.25 + 1.75 * Math.pow(wind.I, 1.3)))));
+
+const panel = new RP.Panel({
+  title: 'Hanafubuki', jp: '花吹雪', presets: PRESETS, stage, wind, back: '../../index.html',
+  density: { min: 0.25, max: NARROW ? 3 : 5, step: 0.05, value: 1, label: 'Petals' },
+  onDensity: v => { density = v; },
+  onLines: on => { linesOn = on; },
+});
+stage.applyScene(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day', true);
+
+function bindTextures() {
+  const [pos, , rot, aux] = sim.textures;
+  renderUniforms.tPos.value = pos; renderUniforms.tRot.value = rot; renderUniforms.tAux.value = aux;
+}
+
+stage.start(dt => {
+  wind.step(dt);
+  const target = targetCount();
+  simUniforms.uDt.value = dt;
+  simUniforms.uI.value = wind.I;
+  simUniforms.uFrame.value = ++frameNo;
+  simUniforms.uTarget.value = target;
+  sim.step();
+  simUniforms.uAnywhere.value = 0;
+  bindTextures();
+  // slots above the target finish their flight before they stop drawing
+  drawCount = Math.max(target, Math.round(drawCount - (drawCount - target) * Math.min(1, dt * 0.05)));
+  petalGeo.instanceCount = drawCount;
+  renderUniforms.uCalm.value = 1 - 0.55 * wind.I;
+
+  trailAcc += dt;
+  if (trailAcc >= 1 / 24) {
+    trailAcc = 0;
+    trailHead = (trailHead + 1) % TRAIL_LEN;
+    trailUniforms.tPosNow.value = renderUniforms.tPos.value;
+    trailUniforms.tRotNow.value = renderUniforms.tRot.value;
+    trailUniforms.uHead.value = trailHead;
+    trailSim.step();
+  }
+  lineMat.uniforms.tTrail.value = trailSim.textures[0];
+  lineMat.uniforms.uHead.value = trailHead;
+  lineMat.uniforms.uOn.value += ((linesOn ? 1 : 0) - lineMat.uniforms.uOn.value) * (1 - Math.exp(-dt * 4));
+  lines.visible = lineMat.uniforms.uOn.value > 0.01;
+
+  panel.tick(dt);
+});
+
+// for tools/measure.js
+window.__render = { get count() { return drawCount; }, wind, stage, panel };
 })();
 </script>
+</body>
+</html>
