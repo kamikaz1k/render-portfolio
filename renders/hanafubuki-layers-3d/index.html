@@ -356,15 +356,14 @@ float hash(float s, float k) { return fract(sin(s * 12.9898 + k * 78.233) * 4375
 float halfWidth(float v) {
   float claw = pow(min(1.0, v / 0.62), 0.62);
   float tip = v > 0.62 ? sqrt(max(0.0, 1.0 - pow((v - 0.62) / 0.4, 2.0))) : 1.0;
-  return max(0.03, 0.34 * claw * (0.35 + 0.65 * tip));
+  float taper = 1.0 - 0.47 * pow(smoothstep(0.78, 1.0, v), 1.5);   // into the tip, as petalPath does
+  return max(0.03, 0.34 * claw * (0.22 + 0.78 * tip) * taper);
 }
-float notch(float u) { return 0.075 * max(0.0, 1.0 - abs(u) / 0.3); }
+float notch(float u) { return 0.05 * max(0.0, 1.0 - abs(u) / 0.24); }
 void main() {
   float u = aUV.x, v = aUV.y, seed = aB.w, curl = aB.y;
   // slimmer petals (outer whorl) and one lobe fuller than the other, toward the tip
   float w = halfWidth(v) * mix(1.0, 0.83, aB.z) * (1.0 + 0.09 * aC.y * sign(u) * smoothstep(0.25, 0.9, v));
-  // halfWidth stays wide right to v = 1, which with the V reads as two heart lobes at
-  // this size; round the tip in to about a quarter of the width, as petalPath does
   float x = u * w, s = v - notch(u) * pow(v, 8.0);
   // curl as a height field: cup across, bend along the length, a slight twist; its own normal
   float h1 = hash(seed, 1.0), h2 = hash(seed, 2.0), h3 = hash(seed, 3.0);
