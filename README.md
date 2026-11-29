@@ -5,7 +5,7 @@ Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that 
 | Render | What it is | Status |
 |---|---|---|
 | [Hanafubuki](renders/hanafubuki/) | Sakura petals in a wind that eases from still air to a petal blizzard | Done |
-| [Hanafubuki 2D](renders/hanafubuki-2d/) | The same wind as a 2D anime scene: cel-shaded petals, painted sky, swaying branch | Done |
+| [Hanafubuki 2D](renders/hanafubuki-2d/) | The Kami Keys Seasons look (flat petals over a soft wash) on the same wind | Done |
 | Autumn leaves | Same wind field, heavier leaves | Planned |
 | Snowfall | Same wind field, snow | Planned |
 | Fish | A flocking school in moving water | Planned |
@@ -68,4 +68,4 @@ Both open a visible browser window so the real GPU is used. `CHROME` can point a
 On an M1 Max at 1440×900, 2× pixel ratio:
 
 - Hanafubuki: 120 fps at every preset, including 56,824 petals at Blizzard with the Petals slider at 500%.
-- Hanafubuki 2D: 120 fps, including 6,207 petals at Blizzard with the Petals slider at 300%. Physics runs on the CPU; the wind is sampled on a coarse grid per parallax layer.
+- Hanafubuki 2D: 120 fps up to 5,283 petals (Blizzard, Petals slider at 350%); 106 fps at 7,535 (500%). Physics runs on the CPU; the wind is sampled on a coarse grid per parallax layer.
