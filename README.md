@@ -94,3 +94,7 @@ Measured with `tools/aa.js`: one petal through 160 random poses, scored as RMSE 
 | (smoothing quality 'high': no change; pre-shrunk copies: worse; pictures at 3x: worse) | |
 
 So 2D canvases now default to the device's full density (up to 3x, dropping to 2x by themselves if frames run slow) and petal sprites are drawn at `RP.Stage2D.OVER` = 2.
+
+## Hanafubuki Layers 3D
+
+Layers with the petals drawn as an instanced 3D mesh in WebGL 2 instead of pre-drawn pictures, so nothing swaps between drawings: the curl is a height field in the vertex shader (cup across, bend along, a slight twist) with its own normals, and the shape (notched or oval) is set per petal in the same shader. A petal turns about its length (lingering face-on, passing quickly through edge-on, where its cup still shows), rocks a little and turns in its plane; it never leaves its plane. Each petal gets its own slice of the depth buffer, so petals in a plane stack cleanly and a curled petal covers itself correctly. Paper shadows use the stencil buffer: a plane's shadow lands only on petals already drawn behind it, each pixel darkened once. The wind, inflow and panel are Layers'.

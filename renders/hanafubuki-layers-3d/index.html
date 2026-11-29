@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hanafubuki Layers 3D</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../../shared/panel.css">
+</head>
+<body>
+<div class="rp-stage" id="stage" aria-label="Curled 3D cherry blossom petals on three flat layers, each swirling in its own plane. Drag to blow wind, tap to make a whirl."></div>
+
+<script src="../../shared/noise.js"></script>
+<script src="../../shared/wind.js"></script>
+<script src="../../shared/stage2d.js"></script>
+<script src="../../shared/panel.js"></script>
+<script>
+/* Hanafubuki Layers 3D: the Layers render (three flat planes, each with its own 2D
+   wind, paper shadows) with every petal drawn as a small curled 3D mesh in WebGL
+   instead of a pre-drawn picture. The curl is a surface in the vertex shader, so a
+   petal turns, cups and uncurls continuously: nothing swaps from one drawing to the
+   next. The petal still turns only about its own axes and stays in its plane.
+
+   Two canvases: the 2D stage canvas below (ground wash, wind lines) and a WebGL
+   canvas above (petals and their shadows). Shadows use the stencil buffer: a plane's
+   shadow lands only where a petal further back has been drawn.
+
+   The wind per plane is the shared RP.Wind's state applied in 2D, exactly as in
+   Layers (see that file):
+     v = base(y) + curl of a 2D stream function + gust surges + this plane's eddies. */
+(() => {
+'use strict';
+const { rand, clamp } = RP.util;
+const { noise3 } = RP;
+const { rgb, mix } = RP.Stage2D;
+const TAU = Math.PI * 2;
+
+/* ------------------------------------------------------------------ */
+/* Config                                                              */
+/* ------------------------------------------------------------------ */
+const NARROW = Math.min(window.innerWidth, window.innerHeight) < 600;
+const MAXN = NARROW ? 2500 : 8000;        // particle slots
+const BASE = NARROW ? 380 : 800;          // particles at intensity ≈ 0.5, density 100%
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* Far, middle, near (drawn in that order). Far ones are smaller, slower and fainter. */
+const LAYERS = [
+  { s: 0.55, z: -7,  seed: 11.3, share: 0.36, tint: 0.5,  shadow: 0 },
+  { s: 0.76, z: -3,  seed: 47.9, share: 0.34, tint: 0.22, shadow: 0.7 },
+  { s: 1.00, z: 0.5, seed: 83.1, share: 0.30, tint: 0,    shadow: 1 },
+];
+const PETAL_LEN = 0.36;
+const PSI_ALIGN = 0.75;   // 0: waves fixed in each plane's world, 1: fixed on screen
+const PSI_DEPTH = 0.035;  // how fast the waves change with depth (per world unit of z)   // world units at s = 1 (about 30 px on a laptop screen)
+
+const PRESETS = [
+  { name: 'Still',    I: 0.02 },
+  { name: 'Calm',     I: 0.13 },
+  { name: 'Breeze',   I: 0.30 },
+  { name: 'Gusts',    I: 0.52 },
+  { name: 'Flurry',   I: 0.74 },
+  { name: 'Blizzard', I: 0.96 },
+];
+
+/* Kami Keys spring palettes: deep pink, pink, white, leaf green. */
+const SCENES = {
+  light: {
+    label: 'Light',
+    ground: '#f7f2f4', wash: '#f4a9c4', washStrength: 0.42,
+    c0: '#e4558f', c1: '#f28cb1', c2: '#ffffff', c3: '#6bb673',
+    edge: 0.12, trail: '#d9668f', shade: '#8a3a5a', shadowA: 0.22,
+  },
+  dark: {
+    label: 'Dark',
+    ground: '#141015', wash: '#7a3a55', washStrength: 0.55,
+    c0: '#f7a8c6', c1: '#ee7fa8', c2: '#ffe9f1', c3: '#7cc383',
+    edge: 0.18, trail: '#f2a5c3', shade: '#1a0812', shadowA: 0.4,
+  },
+};
+const COLOR_WEIGHTS = [0.36, 0.4, 0.24];   // deep pink, pink, white: petals only, no leaves
+const SHAPES = 3;                                // notched, oval, oval (as Kami Keys)
+
+/* ------------------------------------------------------------------ */
+/* Setup                                                               */
+/* ------------------------------------------------------------------ */
+const startI = REDUCED ? PRESETS[1].I : PRESETS[2].I;
+const wind = new RP.Wind({ W: 10, H: 11, Zext: 9, I: startI });
+const stage = new RP.Stage2D({ container: document.getElementById('stage'), scenes: SCENES, wind });
+wind.W = stage.halfW;
+
+/* ------------------------------------------------------------------ */
+/* Wind grids: one per layer, sampled across that layer's view          */
+/* ------------------------------------------------------------------ */
+// Each plane keeps a stream function psi on a grid. Velocity is taken from the bilinear
+// interpolant of psi (u = dpsi/dy, v = -dpsi/dx), which is exactly divergence-free inside
+// every cell and across cell edges, so petals carried by it can neither bunch nor thin.
+// What depends only on height (the steady wind and gust surges) sits in a per-row array.
+const GX = NARROW ? 36 : 64, GY = NARROW ? 48 : 40;
+const grids = LAYERS.map(() => ({ x0: 0, y0: 0, dx: 1, dy: 1, psi: new Float32Array((GX + 1) * (GY + 1)), row: new Float32Array(GY + 1) }));
+function layerView(L) {
+  const hw = stage.halfW / L.s, hh = stage.Hc / L.s, m = 2;
+  return { x0: -hw - m, x1: hw + m, y0: stage.Hc - hh - m, y1: stage.Hc + hh + m };
+}
+// which plane an eddy belongs to: the one nearest its depth
+const planeOf = z => { let best = 0; for (let i = 1; i < LAYERS.length; i++) if (Math.abs(LAYERS[i].z - z) < Math.abs(LAYERS[best].z - z)) best = i; return best; };
+// how strongly the gusts are blowing on a plane right now (they reach nearer planes a moment later)
+function surge(L) {
+  let a = 0;
+  for (const gu of wind.gusts) {
+    const d = -gu.front + (L.z - 0.5) * 0.6;
+    const en = d > 0 ? Math.exp(-d * d * 0.08) : Math.exp(d / (gu.width * 1.5));
+    a += gu.amp * gu.env * en * 0.75;
+  }
+  return a;
+}
+function sampleGrid(li) {
+  const L = LAYERS[li], g = grids[li], V = layerView(L), P = wind.P;
+  g.x0 = V.x0; g.y0 = V.y0; g.dx = (V.x1 - V.x0) / GX; g.dy = (V.y1 - V.y0) / GY;
+  // One stream function shared by every plane, read at the plane's depth: neighbouring
+  // planes get nearly the same waves, far and near differ most. Its coordinates are
+  // part-way between world and screen (ks), so a wave sits at about the same place on
+  // screen in each plane, a little smaller further back.
+  const ks = Math.pow(L.s, PSI_ALIGN), f = P.freq * 0.9 * ks, T = wind.evoT + L.z * PSI_DEPTH;
+  // velocity = amp * gradient of noise in its own coordinates; psi carries 1/f so that holds
+  const amp = P.turb * 0.6 * ks / f;
+  let k = 0;
+  for (let j = 0; j <= GY; j++) {
+    const y = g.y0 + j * g.dy, qy = y * f;
+    for (let i = 0; i <= GX; i++, k++) {
+      const qx = (g.x0 + i * g.dx) * f - wind.advX;
+      g.psi[k] = amp * (noise3(qx, qy, T) + 0.15 * noise3(qx * 2.3 + 5.2, qy * 2.3 - 1.7, T * 1.6 + 9) / 2.3);
+    }
+  }
+  // steady wind, stronger with height, and gust surges in soft bands
+  const dX = wind.dirX, H = wind.H, gs = surge(L), ph = wind.evoT * 0.7;
+  for (let j = 0; j <= GY; j++) {
+    const y = g.y0 + j * g.dy;
+    g.row[j] = dX * (P.base * (0.6 + 0.4 * clamp(y / H, 0, 1)) + gs * (0.75 + 0.25 * Math.sin(y * 0.35 + ph)));
+  }
+}
+const W2 = [0, 0];
+function windAt2(li, x, y) {
+  const g = grids[li];
+  let fx = (x - g.x0) / g.dx, fy = (y - g.y0) / g.dy;
+  fx = fx < 0 ? 0 : fx > GX - 0.001 ? GX - 0.001 : fx;
+  fy = fy < 0 ? 0 : fy > GY - 0.001 ? GY - 0.001 : fy;
+  const i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, k = j * (GX + 1) + i;
+  const q = g.psi, p00 = q[k], p10 = q[k + 1], p01 = q[k + GX + 1], p11 = q[k + GX + 2];
+  // derivatives of the bilinear interpolant
+  let wx = ((p01 - p00) * (1 - tx) + (p11 - p10) * tx) / g.dy;
+  let wy = -((p10 - p00) * (1 - ty) + (p11 - p01) * ty) / g.dx;
+  wx += g.row[j] * (1 - ty) + g.row[j + 1] * ty;
+  // eddies: each one turns in its own plane only (upright ones become plain whirls)
+  for (const vt of wind.vortices) {
+    if (vt.plane === undefined) vt.plane = planeOf(vt.z);
+    if (vt.plane !== li) continue;
+    const dx = x - vt.x, dy = y - vt.y, r2 = dx * dx + dy * dy, R2 = vt.R * vt.R;
+    if (r2 > R2 * 16) continue;
+    const dir = vt.az ? Math.sign(vt.az) : (vt.ax >= 0 ? 1 : -1);
+    const sw = vt.s * (1 - Math.exp(-r2 / R2)) * vt.R / (r2 + 0.05) * Math.exp(-r2 / (R2 * 9)) * vt.env * dir;
+    wx += -dy * sw; wy += dx * sw;
+  }
+  // pointer strokes push the front plane, and the others a little
+  for (const bl of wind.blobs) {
+    const dx = x - bl.x, dy = y - bl.y, f = 1 - bl.age / bl.life;
+    const e = Math.exp(-(dx * dx + dy * dy) / (bl.R * bl.R)) * f * f * (li === 2 ? 1 : 0.25);
+    wx += bl.vx * e; wy += bl.vy * e;
+  }
+  W2[0] = wx; W2[1] = wy;
+  return W2;
+}
+/* ------------------------------------------------------------------ */
+/* Particles                                                           */
+/* ------------------------------------------------------------------ */
+const px = new Float32Array(MAXN), py = new Float32Array(MAXN), vx = new Float32Array(MAXN), vy = new Float32Array(MAXN);
+const rot = new Float32Array(MAXN), spin = new Float32Array(MAXN), flip = new Float32Array(MAXN), flipR = new Float32Array(MAXN);
+const ph = new Float32Array(MAXN), phF = new Float32Array(MAXN), glide = new Float32Array(MAXN);
+const fall = new Float32Array(MAXN), resp = new Float32Array(MAXN), size = new Float32Array(MAXN), air = new Float32Array(MAXN);
+const curl = new Float32Array(MAXN), curlRest = new Float32Array(MAXN);
+const lay = new Uint8Array(MAXN), col = new Uint8Array(MAXN), shp = new Uint8Array(MAXN), alive = new Uint8Array(MAXN);
+let live = 0, target = 0, density = 1, first = true;
+
+function pick(weights) {
+  let r = Math.random();
+  for (let i = 0; i < weights.length; i++) { r -= weights[i]; if (r <= 0) return i; }
+  return weights.length - 1;
+}
+const LAYER_W = LAYERS.map(L => L.share);
+function spawn(i, anywhere) {
+  const li = (lay[i] = pick(LAYER_W)), L = LAYERS[li], V = layerView(L);
+  const base = wind.P.base, dX = wind.dirX;
+  let x, y;
+  if (anywhere) { x = rand(V.x0, V.x1); y = rand(V.y0, V.y1); }
+  else {
+    // In through the upwind side or the top, where the air flows in, and as often as it
+    // flows in: a spot where it comes in slowly gets fewer, so nothing piles into streaks.
+    const side = Math.abs(dX) * base * 0.8 * (V.y1 - V.y0), top = 0.75 * (V.x1 - V.x0);
+    const sgn = dX >= 0 ? 1 : -1, fMax = base + wind.P.turb * 1.5 + 1.2;
+    for (let tries = 0; tries < 12; tries++) {
+      const fromSide = Math.random() < side / (side + top);
+      if (fromSide) { x = sgn > 0 ? V.x0 + 0.3 : V.x1 - 0.3; y = rand(V.y0, V.y1); }
+      else { x = rand(V.x0, V.x1); y = V.y1 - 0.3; }
+      const w = windAt2(li, x, y);
+      const inflow = fromSide ? w[0] * sgn : 0.7 - w[1];
+      if (Math.random() * fMax < inflow) break;
+    }
+  }
+  px[i] = x; py[i] = y;
+  const w0 = windAt2(li, x, y);
+  vx[i] = w0[0]; vy[i] = w0[1] - 0.5;
+  col[i] = pick(COLOR_WEIGHTS); shp[i] = (Math.random() * SHAPES) | 0;
+  const leaf = col[i] === 3;
+  rot[i] = rand(0, TAU); spin[i] = rand(-1.5, 1.5); flip[i] = rand(0, TAU);
+  flipR[i] = rand(0.8, 2.2) * (Math.random() < 0.5 ? -1 : 1) * (leaf ? 0.7 : 1);
+  ph[i] = rand(0, TAU); phF[i] = rand(1.6, 2.8); glide[i] = rand(0.35, 0.8);
+  // heavier things lag the wind and carry on after it drops
+  const weight = Math.random();
+  resp[i] = 2.6 + 3.4 * (1 - weight);
+  fall[i] = rand(0.5, 0.85) * (leaf ? 1.15 : 1);
+  size[i] = 1 + 0.6 * (Math.random() * 4 / 3 - 2 / 3);
+  air[i] = 0;
+  curlRest[i] = rand(0.3, 0.8); curl[i] = curlRest[i];
+  alive[i] = 1; live++;
+}
+
+function updateParticles(dt) {
+  target = Math.min(MAXN, Math.round(BASE * density * (0.25 + 1.75 * Math.pow(wind.I, 1.3))));
+  let budget = first ? target : Math.ceil(Math.max(0, target - live) * Math.min(1, dt * 1.5)) + 2;
+  for (let i = 0; i < MAXN && budget > 0 && live < target; i++) if (!alive[i]) { spawn(i, first); budget--; }
+  first = false;
+  const views = LAYERS.map(layerView);
+  for (let i = 0; i < MAXN; i++) {
+    if (!alive[i]) continue;
+    const li = lay[i], V = views[li];
+    const w = windAt2(li, px[i], py[i]);
+    const rel = Math.hypot(w[0] - vx[i], w[1] - vy[i]);
+    air[i] += (rel - air[i]) * Math.min(1, dt * 4);
+    const a = air[i], calm = 1 / (1 + a * 0.7);
+    // curl: each petal has its own natural cup and curls further as the air presses on it
+    const ct = curlRest[i] + 0.7 * clamp((a - 0.5) / 3.5, 0, 1);
+    curl[i] += (ct - curl[i]) * Math.min(1, dt * 3);
+    // falling-leaf pendulum: a rocking glide, slowest at the ends of each swing
+    ph[i] += phF[i] * dt * (1 + Math.min(a, 4) * 0.2);
+    const sn = Math.sin(ph[i]), cs = Math.cos(ph[i]);
+    const tx = w[0] + glide[i] * cs * calm;
+    const ty = w[1] - fall[i] * (0.45 + 0.95 * sn * sn) * (0.6 + 0.4 * calm);
+    const k = 1 - Math.exp(-resp[i] * dt);
+    vx[i] += (tx - vx[i]) * k; vy[i] += (ty - vy[i]) * k;
+    px[i] += vx[i] * dt; py[i] += vy[i] * dt;
+    // the faster it is carried, the faster it turns and flips
+    const sp = Math.hypot(vx[i], vy[i]);
+    rot[i] += spin[i] * (0.4 + sp * 0.12 + a * 0.25) * dt;
+    flip[i] += flipR[i] * (0.5 + sp * 0.05 + Math.min(a, 6) * 0.15) * dt;
+    if (py[i] < V.y0 || px[i] < V.x0 - 1 || px[i] > V.x1 + 1 || py[i] > V.y1 + 3) {
+      alive[i] = 0; live--;
+      if (live < target) spawn(i, false);
+    }
+  }
+}
+/* ------------------------------------------------------------------ */
+/* Wind lines: a few traced paths through the air                      */
+/* ------------------------------------------------------------------ */
+const TRAIL_LEN = 40, TRAIL_DT = 1 / 40;
+const trails = [];
+let showLines = false;
+function updateTrails(dt) {
+  const want = showLines ? 26 : 0;
+  if (trails.length < want && Math.random() < dt * 20) {
+    const V = layerView(LAYERS[2]), x = rand(V.x0, V.x1), y = rand(V.y0 + 1, V.y1 - 1);
+    trails.push({ pts: [[x, y], [x, y]], age: 0, acc: 0, life: rand(3, 5) });
+  }
+  for (let k = trails.length - 1; k >= 0; k--) {
+    const s = trails[k];
+    s.age += dt; s.acc += dt;
+    const head = s.pts[s.pts.length - 1], w = windAt2(2, head[0], head[1]);
+    head[0] += w[0] * dt; head[1] += w[1] * dt;
+    if (s.acc > TRAIL_DT) { s.acc = 0; s.pts.push([head[0], head[1]]); if (s.pts.length > TRAIL_LEN) s.pts.shift(); }
+    if (s.age > s.life || trails.length > want) trails.splice(k, 1);
+  }
+}
+function drawTrails(c) {
+  if (!trails.length) return;
+  const P = stage.pal, dpr = stage.dpr;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.lineCap = 'round';
+  for (const s of trails) {
+    const n = s.pts.length; if (n < 3) continue;
+    const env = Math.sin(Math.PI * clamp(s.age / s.life, 0, 1));
+    let prev = stage.toScreen(s.pts[0][0], s.pts[0][1]);
+    for (let i = 1; i < n; i++) {
+      const p = stage.toScreen(s.pts[i][0], s.pts[i][1]), f = i / n;
+      c.beginPath(); c.moveTo(prev[0], prev[1]); c.lineTo(p[0], p[1]);
+      c.strokeStyle = rgb(P.trail, 0.5 * env * f); c.lineWidth = 0.6 + 1.4 * f;
+      c.stroke();
+      prev = p;
+    }
+  }
+}
+/* ------------------------------------------------------------------ */
+/* Petals in WebGL: one instanced mesh, curled in the vertex shader     */
+/* ------------------------------------------------------------------ */
+const glCv = document.createElement('canvas');
+Object.assign(glCv.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none' });
+stage.container.appendChild(glCv);
+const gl = glCv.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true, stencil: true });
+
+const VS = `#version 300 es
+in vec2 aUV;                 // u -1..1 across, v 0 (base) .. 1 (tip)
+in vec4 aA;                  // screen x, y (canvas px), in-plane rotation, flip about the long axis
+in vec4 aB;                  // length (px), curl 0..1, shape (0 notched, 1 oval), seed
+in vec4 aC;                  // colour rgb 0..1, tilt (rocking about the cross axis)
+uniform vec2 uView;          // canvas size
+uniform vec2 uOff;           // shadow offset (px)
+uniform float uN;            // petals in this draw: each gets its own slice of depth
+out vec3 vN; out vec2 vUV; out vec3 vCol; out float vShape;
+float hash(float s, float k) { return fract(sin(s * 12.9898 + k * 78.233) * 43758.5453); }
+void main() {
+  float u = aUV.x, v = aUV.y, shape = aB.z, seed = aB.w, curl = aB.y;
+  // outline: broad, rounded toward the tip; notched shapes get the cleft at the tip
+  float w = pow(sin(1.5708 * min(1.0, v / 0.72)), 0.85) * 0.44;
+  if (v > 0.72) w *= 1.0 - mix(0.32, 0.75, shape) * pow((v - 0.72) / 0.28, 2.0);
+  w = max(w, 0.03) * mix(1.0, 0.86, shape);
+  float notch = (1.0 - shape) * 0.17 * pow(1.0 - abs(u), 1.6) * pow(v, 10.0);
+  float x = u * w, s = v - notch;
+  // curl as a height field: cup across, bend along the length, a slight twist; its own normal
+  float h1 = hash(seed, 1.0), h2 = hash(seed, 2.0), h3 = hash(seed, 3.0);
+  float cx = 0.3 + 1.1 * curl * (0.75 + 0.5 * h1);
+  float cy = 0.03 + 0.22 * curl * (0.6 + 0.8 * h2);
+  float tw = (h3 - 0.5) * 0.35;
+  float z = cx * x * x + cy * s * s + tw * x * s - (0.05 * cx + 0.33 * cy);
+  vec3 p = vec3(x, s - 0.5, z);
+  vec3 n = normalize(vec3(-(2.0 * cx * x + tw * s), -(2.0 * cy * s + tw * x), 1.0));
+  // flip about its length, rock about its width, then turn in the plane
+  float cf = cos(aA.w), sf = sin(aA.w), ct = cos(aC.w), st = sin(aC.w), cr = cos(aA.z), sr = sin(aA.z);
+  mat3 Rf = mat3(cf, 0.0, -sf,  0.0, 1.0, 0.0,  sf, 0.0, cf);
+  mat3 Rt = mat3(1.0, 0.0, 0.0,  0.0, ct, st,  0.0, -st, ct);
+  mat3 Rr = mat3(cr, sr, 0.0,  -sr, cr, 0.0,  0.0, 0.0, 1.0);
+  mat3 R = Rr * Rt * Rf;
+  vec3 q = R * p;
+  vN = R * n; vUV = vec2(u, v); vCol = aC.rgb; vShape = shape;
+  vec2 pos = aA.xy + uOff + vec2(q.x, -q.y) * aB.x;
+  // later petals in front; within a petal, its own curl decides what covers what
+  float d = (float(gl_InstanceID) + 0.5 + 0.45 * clamp(q.z / 0.6, -1.0, 1.0)) / uN;
+  gl_Position = vec4(pos.x / uView.x * 2.0 - 1.0, 1.0 - pos.y / uView.y * 2.0, 1.0 - 2.0 * d, 1.0);
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vN; in vec2 vUV; in vec3 vCol; in float vShape;
+uniform float uShadow;       // > 0: draw the flat shadow colour at this alpha
+uniform vec3 uShade, uEdgeCol;
+uniform float uEdge;
+out vec4 o;
+void main() {
+  if (uShadow > 0.0) { o = vec4(uShade * uShadow, uShadow); return; }
+  vec3 n = normalize(vN);
+  bool front = n.z >= 0.0;
+  if (!front) n = -n;
+  vec3 col = vCol;
+  if (front) {
+    // washed toward white at the base, as the Kami Keys petals are
+    float d = length(vec2(vUV.x * 0.44, vUV.y));
+    col = mix(col, vec3(1.0), 0.55 * (1.0 - smoothstep(0.0, 0.72, d)));
+  } else col = mix(col, vec3(1.0), 0.62);      // the back: paler and flatter
+  // soft light from the upper left, a little sheen; the cup shades itself
+  vec3 L = normalize(vec3(-0.4, 0.55, 0.75));
+  float diff = dot(n, L);
+  float sheen = pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 16.0);
+  // light mostly adds: paper colours stay clean, the cup reads as a soft shade
+  col = col * (0.88 + 0.16 * clamp(diff, -0.5, 1.0)) + sheen * 0.07;
+  // a faint darker rim, like the paper cut's edge
+  float e = smoothstep(0.86, 1.0, abs(vUV.x)) + smoothstep(0.985, 1.0, vUV.y);
+  col = mix(col, uEdgeCol, uEdge * clamp(e, 0.0, 1.0));
+  o = vec4(col, 1.0);
+}`;
+function compile(type, src) {
+  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+const U = {}; for (const k of ['uView', 'uOff', 'uN', 'uShadow', 'uShade', 'uEdgeCol', 'uEdge']) U[k] = gl.getUniformLocation(prog, k);
+const A = {}; for (const k of ['aUV', 'aA', 'aB', 'aC']) A[k] = gl.getAttribLocation(prog, k);
+
+// the petal grid: 9 across, 14 along (finer toward the tip, where the notch and the curl are)
+const NU = 9, NV = 14, uv = [], idx = [];
+for (let j = 0; j <= NV; j++) { const v = 1 - Math.pow(1 - j / NV, 1.3); for (let i = 0; i <= NU; i++) uv.push((i / NU) * 2 - 1, v); }
+for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+  const a = j * (NU + 1) + i, b = a + 1, c = a + NU + 1, d = c + 1;
+  idx.push(a, c, b, b, c, d);
+}
+const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+const uvBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uv), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(A.aUV); gl.vertexAttribPointer(A.aUV, 2, gl.FLOAT, false, 0, 0);
+const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+const STRIDE = 12, inst = new Float32Array(MAXN * STRIDE);
+const instBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, instBuf); gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+for (const k of ['aA', 'aB', 'aC']) { gl.enableVertexAttribArray(A[k]); gl.vertexAttribDivisor(A[k], 1); }
+// point the per-petal attributes at the first petal of a layer's run
+function bindRun(first) {
+  const base = first * STRIDE * 4;
+  gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+  gl.vertexAttribPointer(A.aA, 4, gl.FLOAT, false, STRIDE * 4, base);
+  gl.vertexAttribPointer(A.aB, 4, gl.FLOAT, false, STRIDE * 4, base + 16);
+  gl.vertexAttribPointer(A.aC, 4, gl.FLOAT, false, STRIDE * 4, base + 32);
+}
+// a full-screen triangle, for resetting the stencil after a shadow pass
+const fsVao = gl.createVertexArray();
+
+const seedOf = new Float32Array(MAXN); for (let i = 0; i < MAXN; i++) seedOf[i] = Math.random() * 100;
+
+/* ------------------------------------------------------------------ */
+/* Frame                                                               */
+/* ------------------------------------------------------------------ */
+let gridTurn = 0;
+function sizeGL() { glCv.width = stage.canvas.width; glCv.height = stage.canvas.height; }
+stage.onResize(() => { wind.W = stage.halfW; sizeGL(); });
+sizeGL();
+stage.onScene(key => { document.documentElement.dataset.theme = key === 'dark' ? 'dark' : 'light'; });
+
+function update(dt) {
+  wind.step(dt);
+  sampleGrid(gridTurn % 3); gridTurn++;
+  updateParticles(dt);
+  updateTrails(dt);
+}
+
+// fill the instance buffer, one contiguous run per layer (far first)
+const runs = LAYERS.map(() => ({ first: 0, n: 0 }));
+function pack() {
+  const P = stage.pal, dpr = stage.dpr, bg = mix(P.ground, P.wash, P.washStrength * 0.8);
+  const cols = [P.c0, P.c1, P.c2, P.c3];
+  const cx = stage.w / 2 * dpr, cy = stage.h / 2 * dpr, Hc = stage.Hc;
+  let k = 0;
+  for (let li = 0; li < LAYERS.length; li++) {
+    const L = LAYERS[li], u = stage.unit * L.s * dpr, len0 = PETAL_LEN * 0.95 * stage.unit * L.s * dpr;
+    const tinted = cols.map(c => mix(c, bg, L.tint));
+    runs[li].first = k;
+    for (let i = 0; i < MAXN; i++) {
+      if (!alive[i] || lay[i] !== li) continue;
+      const o = k * STRIDE, c = tinted[col[i]];
+      inst[o] = cx + px[i] * u; inst[o + 1] = cy - (py[i] - Hc) * u;
+      // it turns over about its length, lingering face-on and passing quickly through
+      // edge-on (where its cup still shows)
+      inst[o + 2] = rot[i];
+      inst[o + 3] = flip[i] - 0.45 * Math.sin(2 * flip[i]);
+      inst[o + 4] = len0 * size[i]; inst[o + 5] = curl[i]; inst[o + 6] = shp[i] === 0 ? 0 : 1; inst[o + 7] = seedOf[i];
+      inst[o + 8] = c[0] / 255; inst[o + 9] = c[1] / 255; inst[o + 10] = c[2] / 255; inst[o + 11] = 0.3 * Math.sin(ph[i]);
+      k++;
+    }
+    runs[li].n = k - runs[li].first;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, k * STRIDE);
+}
+
+function drawGL() {
+  const P = stage.pal, dpr = stage.dpr;
+  gl.viewport(0, 0, glCv.width, glCv.height);
+  gl.clearColor(0, 0, 0, 0); gl.clearStencil(0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+  pack();
+  gl.useProgram(prog); gl.bindVertexArray(vao);
+  gl.uniform2f(U.uView, glCv.width, glCv.height);
+  gl.uniform3f(U.uShade, P.shade[0] / 255, P.shade[1] / 255, P.shade[2] / 255);
+  gl.uniform3f(U.uEdgeCol, 0, 0, 0); gl.uniform1f(U.uEdge, P.edge * 1.6);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.enable(gl.STENCIL_TEST);
+  const nIdx = idx.length;
+  for (let li = 0; li < LAYERS.length; li++) {
+    const L = LAYERS[li], r = runs[li];
+    if (!r.n) continue;
+    bindRun(r.first);
+    gl.uniform1f(U.uN, r.n);
+    // paper shadow: this plane's petals, offset down-right, only where a petal further
+    // back is (stencil 1); each pixel darkened once (stencil goes to 2), then reset
+    if (L.shadow > 0 && li > 0) {
+      const off = (3 + 5 * L.shadow) * dpr;
+      gl.disable(gl.DEPTH_TEST);
+      gl.stencilFunc(gl.EQUAL, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+      gl.uniform2f(U.uOff, off * 0.6, off); gl.uniform1f(U.uShadow, P.shadowA * L.shadow);
+      gl.drawElementsInstanced(gl.TRIANGLES, nIdx, gl.UNSIGNED_SHORT, 0, r.n);
+      gl.colorMask(false, false, false, false);
+      gl.stencilFunc(gl.EQUAL, 2, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.DECR);
+      gl.drawElementsInstanced(gl.TRIANGLES, nIdx, gl.UNSIGNED_SHORT, 0, r.n);   // same shapes: back to 1
+      gl.colorMask(true, true, true, true);
+    }
+    // the petals themselves; they catch the next planes' shadows
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
+    gl.stencilFunc(gl.ALWAYS, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    gl.uniform2f(U.uOff, 0, 0); gl.uniform1f(U.uShadow, 0);
+    gl.drawElementsInstanced(gl.TRIANGLES, nIdx, gl.UNSIGNED_SHORT, 0, r.n);
+  }
+  gl.disable(gl.STENCIL_TEST); gl.disable(gl.DEPTH_TEST);
+}
+
+function draw(c, dt) {
+  const P = stage.pal, W = stage.canvas.width, H = stage.canvas.height;
+  // the ground: the wash strongest at the top, easing into the plain ground
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  const g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, rgb(mix(P.ground, P.wash, P.washStrength)));
+  g.addColorStop(0.75, rgb(mix(P.ground, P.wash, P.washStrength * 0.45)));
+  g.addColorStop(1, rgb(mix(P.ground, P.wash, P.washStrength * 0.3)));
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  drawTrails(c);
+  drawGL();
+}
+
+/* ------------------------------------------------------------------ */
+/* Panel                                                               */
+/* ------------------------------------------------------------------ */
+const panel = new RP.Panel({
+  title: 'Hanafubuki Layers 3D', jp: '花吹雪', presets: PRESETS, stage, wind, back: '../../index.html',
+  density: { min: 0.25, max: 5, step: 0.05, value: 1, label: 'Petals' },
+  onDensity: v => { density = v; },
+  onLines: on => { showLines = on; },
+  hint: 'Drag to blow (mostly the front layer). Tap for a whirl in the front layer. Keys 1–6 pick a wind.',
+});
+stage.applyScene(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', true);
+for (let i = 0; i < 3; i++) sampleGrid(i);
+
+/* For tools/flow.js: how clumped the petals are, how alike neighbouring layers move,
+   and whether the wind is divergence-free. */
+window.__div = () => {
+  // mean |divergence| vs mean |vorticity| of each layer's wind, at random points in view
+  const out = [];
+  for (let li = 0; li < LAYERS.length; li++) {
+    const V = layerView(LAYERS[li]), h = 0.05; let dv = 0, vo = 0;
+    for (let n = 0; n < 400; n++) {
+      const x = rand(V.x0 + 3, V.x1 - 3), y = rand(V.y0 + 3, V.y1 - 3);
+      const xp = windAt2(li, x + h, y).slice(), xm = windAt2(li, x - h, y).slice(), yp = windAt2(li, x, y + h).slice(), ym = windAt2(li, x, y - h).slice();
+      dv += Math.abs((xp[0] - xm[0]) / (2 * h) + (yp[1] - ym[1]) / (2 * h));
+      vo += Math.abs((xp[1] - xm[1]) / (2 * h) - (yp[0] - ym[0]) / (2 * h));
+    }
+    out.push('layer ' + li + ': divergence/vorticity ' + (dv / vo).toFixed(3));
+  }
+  return out.join('\n');
+};
+window.__clump = () => {
+  const CX = 16, CY = 10, cnt = new Float32Array(CX * CY);
+  for (let i = 0; i < MAXN; i++) {
+    if (!alive[i]) continue;
+    const [sx, sy] = stage.toScreen(px[i], py[i], LAYERS[lay[i]].s);
+    const cx = Math.floor(sx / stage.w * CX), cy = Math.floor(sy / stage.h * CY);
+    if (cx >= 0 && cx < CX && cy >= 0 && cy < CY) cnt[cy * CX + cx]++;
+  }
+  let m = 0; for (const c of cnt) m += c; m /= cnt.length;
+  let v = 0; for (const c of cnt) v += (c - m) ** 2; v /= cnt.length;
+  // the curling part of the wind (base removed), sampled at the same screen points in two layers
+  const corr = (a, b) => {
+    const A = [], B = [];
+    for (let j = 1; j < 9; j++) for (let i = 1; i < 15; i++) {
+      const sx = i / 15 * stage.w, sy = j / 9 * stage.h;
+      const [xa, ya] = stage.toWorld(sx, sy, LAYERS[a].s), [xb, yb] = stage.toWorld(sx, sy, LAYERS[b].s);
+      const wa = windAt2(a, xa, ya).slice(), wb = windAt2(b, xb, yb).slice();
+      A.push(wa[1], wa[0]); B.push(wb[1], wb[0]);
+    }
+    const ma = A.reduce((x, y) => x + y) / A.length, mb = B.reduce((x, y) => x + y) / B.length;
+    let num = 0, da = 0, db = 0;
+    for (let i = 0; i < A.length; i++) { num += (A[i] - ma) * (B[i] - mb); da += (A[i] - ma) ** 2; db += (B[i] - mb) ** 2; }
+    return num / Math.sqrt(da * db + 1e-9);
+  };
+  return { vmr: m ? v / m : 0, c01: corr(0, 1), c12: corr(1, 2) };
+};
+window.__render = { get count() { return live; }, wind, stage, panel };
+stage.start(dt => { update(dt); panel.tick(dt); }, draw);
+})();
+</script>
+</body>
+</html>
+
