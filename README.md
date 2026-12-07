@@ -15,6 +15,8 @@ Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that 
 
 No build step. Open any `index.html` straight from disk, or serve the folder.
 
+Published at https://kamikaz1k.github.io/render-portfolio/ by `.github/workflows/pages.yml` on every push to `main`. `tools/site.sh` assembles what is published: the showcase, `renders/` and `shared/`.
+
 ## Layout
 
 ```
