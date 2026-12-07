@@ -91,8 +91,9 @@ const WU=10.94, HU=7.35;     // deck size
 const CX=4.5, CY=3.7;        // view centre for parallax
 const KP=.07;                // parallax per unit height
 const ZP=.04, ZR=.34, TR=.2; // fulcrum height, cap rest height, cap travel
-const TAIL=.46, TAIL_B=.2;
-const ZF=.26, ZA=.08, TH=.13, RO=.2;  // lever top at the lip, drop from cap to lever, bar depth, bend radius
+const TAIL=.34, TAIL_B=.2, NL=6, NR=.036;
+const BEND=[180,150,125,105,96,90,84,77,68,57,44,30,15,0];  // NL: stations on the underside of the bend
+const ZF=.26, ZA=.08, TH=.13, RO=.17;  // lever top at the lip, drop from cap to lever, bar depth, bend radius
 const SX=.42, SY=.5;         // lever shadow throw per unit height  // lever length beyond the fulcrum, inside the slot
 const SLOT_W=.165, SLOT_L=.55, SLOT_LB=.3, LWU=.125;
 const PIV_T=1.25, PIV_B=6.4;// slot lips: the deck edge is the fulcrum
@@ -102,7 +103,7 @@ const ROWY=[2.02,3.19,4.36,5.53];
 const K=[], byId={};
 function add(id,label,x,row,hw,lanes,top,f,kind){
   const y=ROWY[row], pivY=top?PIV_T:PIV_B, d0=Math.abs(y-pivY);
-  const k={id,label,x,y,row,hw,lanes,pivY,sign:top?1:-1,tail:top?TAIL:TAIL_B,d0,Lr:Math.hypot(d0,ZR-ZA-ZF),f,kind,
+  const k={id,label,x,y,row,hw,lanes,pivY,sign:top?1:-1,tail:top?TAIL:TAIL_B,slide:top?.16*Math.sqrt(.77/d0):.05,d0,Lr:Math.hypot(d0,ZR-ZA-ZF),f,kind,
            p:0,v:0,held:false,must:false,active:false,z:ZR,cy:y,d:d0};
   K.push(k); byId[id]=k; return k;
 }
@@ -116,7 +117,7 @@ add('num','123',.19,3,.66,[],false,.9,'num');
 add('emoji','',1.5,3,R,[],false,.95,'emoji');
 add('space','',4.52,3,2.45,[2.95,3.49,5.55,6.09],false,.7,'space');
 add('ret','',8.27,3,1.2,[],false,.8,'ret');
-const LV=[]; K.forEach(k=>k.lanes.forEach(x=>LV.push({k,x,st:Array.from({length:9},()=>({}))})));
+const LV=[]; K.forEach(k=>k.lanes.forEach(x=>LV.push({k,x,st:Array.from({length:16},()=>({}))})));
 const HINGES=[3.22,5.82];
 
 /* ---------- canvas state ---------- */
@@ -260,36 +261,40 @@ function frame(){
   for(const k of K){const z=ZR-TR*k.p, dz=z-ZA-ZF;k.z=z;
     if(k.lanes.length){k.d=Math.sqrt(k.Lr*k.Lr-dz*dz);k.cy=k.pivY+k.sign*k.d;}}
 
-  // every lever is a solid bar seen by one camera over the middle of the deck:
-  // stations run from deep in the slot, up round the bend, over the lip and down to the key
-  for(const l of LV){const k=l.k,s=k.sign,yh=k.pivY-s*k.tail,ya=yh+s*RO,m=(k.z-ZA-ZF)/k.d,za=ZF+m*s*(ya-k.pivY),cz=za-RO,ri=RO-TH,st=l.st;
+  // every lever is a solid bar seen by one camera over the middle of the deck. Its far end is a hairpin:
+  // the bar runs up over its slot, turns back under itself and dives into the slot. Stations are built in
+  // drawing order: the leg in the slot, round the bend from below, then along the top to the key.
+  for(const l of LV){const k=l.k,s=k.sign,yh=k.pivY-s*(k.tail+k.slide*k.p),yb=yh+s*RO,m=(k.z-ZA-ZF)/k.d,za=ZF+m*s*(yb-k.pivY),cz=za-RO,ri=RO-TH,st=l.st;
     const inner=l.x<CX?1:-1;let n=0;
-    const put=(y,z,yb,zb,sh)=>{const o=st[n++],hw=LWU/2*(sh>=.4?1:.62+.38*Math.sqrt(1-(1-sh/.4)**2));o.z=z;o.sh=sh;o.tl=P(l.x-hw,y,z);o.tr=P(l.x+hw,y,z);o.bi=P(l.x+inner*hw,yb,zb);o.ti=inner<0?o.tl:o.tr;
-      const g=P(l.x,y,0);o.sx=g[0]+SX*Math.max(0,z)*U;o.sy=g[1]+SY*Math.max(0,z)*U;};
-    put(yh,-.3,yh+s*TH,-.3,0);
-    for(let i=0;i<=6;i++){const t=i/6*Math.PI/2,sn=Math.cos(t),cs=Math.sin(t);put(ya-s*RO*sn,cz+RO*cs,ya-s*ri*sn,cz+ri*cs,cs);}
-    put(k.cy,k.z-ZA,k.cy,k.z-ZA-TH,1);}
+    const put=(yo,zo,yi,zi,v,low,f)=>{const o=st[n++],hw=LWU/2*f;o.z=zo;o.v=v;
+      o.ol=P(l.x-hw,yo,zo);o.or=P(l.x+hw,yo,zo);const il=P(l.x-hw,yi,zi),ir=P(l.x+hw,yi,zi);
+      o.fl=low?il:o.ol;o.fr=low?ir:o.or;o.so=inner<0?o.ol:o.or;o.si=inner<0?il:ir;
+      const g=P(l.x,yo,0);o.sx=g[0]+SX*Math.max(0,zo)*U;o.sy=g[1]+SY*Math.max(0,zo)*U;};
+    put(yb+s*.3,cz-RO-.3,yb+s*.3,cz-ri-.3,14,true,1);
+    for(const d of BEND){const t=d*Math.PI/180,sn=Math.sin(t),cs=Math.cos(t),q=Math.min(1,RO*(1-sn)/NR);   // the nose has rounded corners in plan
+      put(yb-s*RO*sn,cz+RO*cs,yb-s*ri*sn,cz+ri*cs,d>90?66-44*(d-90)/90:118+104*Math.exp(-(((d-46)/24)**2))-22*(d/90)**3,d>90,1-NR/(LWU/2)*(1-Math.sqrt(1-(1-q)**2)));}
+    put(k.cy,k.z-ZA,k.cy,k.z-ZA-TH,112,false,1);}
 
   // lever shadows: soft, thrown down and to the right, wider the higher the bar stands; they close up as a key goes down
-  c.lineCap='butt';c.lineJoin='round';c.beginPath();
-  for(const l of LV){let on=false;for(const o of l.st){if(o.z<0)continue;if(on)c.lineTo(o.sx,o.sy);else{c.moveTo(o.sx,o.sy);on=true;}}}
-  c.lineCap='round';for(let i=0;i<9;i++){c.strokeStyle=cast(.022+.002*i);c.lineWidth=LW*(2.7-.24*i);c.stroke();}c.lineCap='butt';
+  c.lineJoin='round';c.lineCap='round';c.beginPath();
+  for(const l of LV){const st=l.st;c.moveTo(st[NL].sx,st[NL].sy);for(let i=NL+1;i<st.length;i++)c.lineTo(st[i].sx,st[i].sy);}
+  for(let i=0;i<9;i++){c.strokeStyle=cast(.022+.002*i);c.lineWidth=LW*(2.7-.24*i);c.stroke();}c.lineCap='butt';
 
-  const steel=(sh,f)=>{const v=(58+58*sh+42*Math.exp(-(((sh-.8)/.17)**2)))*f|0;return `rgb(${v},${v+4},${v+8})`;};
-  const seg=(A,B)=>{const sh=(A.sh+B.sh)/2;
-    c.fillStyle=c.strokeStyle=steel(sh*.6,.42);c.beginPath();c.moveTo(A.ti[0],A.ti[1]);c.lineTo(B.ti[0],B.ti[1]);c.lineTo(B.bi[0],B.bi[1]);c.lineTo(A.bi[0],A.bi[1]);c.closePath();c.fill();c.stroke();
-    c.fillStyle=c.strokeStyle=steel(sh,1);c.beginPath();c.moveTo(A.tl[0],A.tl[1]);c.lineTo(A.tr[0],A.tr[1]);c.lineTo(B.tr[0],B.tr[1]);c.lineTo(B.tl[0],B.tl[1]);c.closePath();c.fill();c.stroke();};
+  const steel=v=>{v=v|0;return `rgb(${v},${v+4},${v+8})`;};
+  const seg=(A,B)=>{const v=(A.v+B.v)/2;
+    c.fillStyle=c.strokeStyle=steel(v*.44);c.beginPath();c.moveTo(A.so[0],A.so[1]);c.lineTo(B.so[0],B.so[1]);c.lineTo(B.si[0],B.si[1]);c.lineTo(A.si[0],A.si[1]);c.closePath();c.fill();c.stroke();
+    c.fillStyle=c.strokeStyle=steel(v);c.beginPath();c.moveTo(A.fl[0],A.fl[1]);c.lineTo(A.fr[0],A.fr[1]);c.lineTo(B.fr[0],B.fr[1]);c.lineTo(B.fl[0],B.fl[1]);c.closePath();c.fill();c.stroke();};
   c.lineWidth=1;
-  for(const l of LV){const st=l.st;let i0=0;while(i0<st.length-2&&st[i0+1].z<0)i0++;
-    // below the deck the bar shows only through its slot, and in shade
-    c.save();slotPath(c,l.x,l.k.sign>0);c.clip();for(let i=0;i<=i0;i++)seg(st[i],st[i+1]);
-    c.fillStyle='rgba(9,10,11,.5)';c.fillRect(st[0].tl[0]-U,st[0].tl[1]-U,2*U,2*U);c.restore();
-    for(let i=i0+1;i<st.length-1;i++)seg(st[i],st[i+1]);
-    l.i0=i0+1;}
-  // lit chamfer on the left edge, shaded edge on the right
-  const edge=(key,dx,col,w)=>{c.save();c.translate(dx,0);c.beginPath();for(const l of LV){const st=l.st;c.moveTo(st[l.i0][key][0],st[l.i0][key][1]);for(let i=l.i0+1;i<st.length;i++)c.lineTo(st[i][key][0],st[i][key][1]);}
-    c.strokeStyle=col;c.lineWidth=w;c.stroke();c.restore();};
-  const ew=Math.max(1,LW*.13);edge('tr',-LW*.08,'rgba(30,32,35,.8)',LW*.16);edge('tl',ew/2,'#b3b7bb',ew);
+  for(const l of LV){const st=l.st;
+    // the returning leg shows only through its slot
+    c.save();slotPath(c,l.x,l.k.sign>0);c.clip();for(let i=0;i<NL;i++)seg(st[i],st[i+1]);c.restore();
+    for(let i=NL;i<st.length-1;i++)seg(st[i],st[i+1]);}
+  // shaded right edge; a lit chamfer up the left edge and round the nose of the bend
+  const ew=Math.max(1,LW*.13);
+  c.save();c.translate(-LW*.08,0);c.beginPath();for(const l of LV){const st=l.st;c.moveTo(st[NL+5].or[0],st[NL+5].or[1]);for(let i=NL+6;i<st.length;i++)c.lineTo(st[i].or[0],st[i].or[1]);}
+  c.strokeStyle='rgba(30,32,35,.8)';c.lineWidth=LW*.16;c.stroke();c.restore();
+  c.beginPath();for(const l of LV){const st=l.st;c.moveTo(st[NL+5].or[0],st[NL+5].or[1]);for(let i=NL+4;i>=NL;i--)c.lineTo(st[i].or[0],st[i].or[1]);for(let i=NL;i<st.length;i++)c.lineTo(st[i].ol[0],st[i].ol[1]);}
+  c.strokeStyle='#c9cdd1';c.lineWidth=ew;c.stroke();
   c.drawImage(layerB,0,0);
 
   // key shadows fall on the deck and on the levers beneath: a tight contact shadow and a long soft one
