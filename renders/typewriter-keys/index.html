@@ -50,9 +50,17 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 .speed input{flex:1;min-width:0;accent-color:var(--accent)}
 .speed output{font-variant-numeric:tabular-nums;min-width:4.6em;text-align:right;color:var(--muted)}
 .note{margin:0;color:var(--muted);max-width:65ch}
+/* finishes: each sets the deck's materials in the canvas and tints the paper and the accent to match */
+main[data-scheme="noir"]{--accent:#b98a2e;--paper:#f4efe1;--paper-edge:#d6cdb4}
+main[data-scheme="steam"]{--accent:#b0603a;--paper:#eadcbc;--paper-edge:#c9b88f;--ink:#33241a}
+main[data-scheme="signal"]{--accent:#cf3327}
+.finishes{display:flex;flex-wrap:wrap;gap:8px}
+.finishes button{display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 8px}
+.finishes button[aria-pressed="true"]{border-color:var(--fg);box-shadow:inset 0 0 0 1px var(--fg)}
+.finishes i{width:16px;height:16px;border-radius:50%;border:1px solid var(--line);background:linear-gradient(135deg,var(--a) 50%,var(--b) 50%)}
 </style>
 
-<main>
+<main id="main">
   <header>
     <h1>Model 28</h1>
     <p>A typewriter keyboard study, after <a href="https://x.com/soybonjour/status/2125285106591936993">soybonjour's concept</a>.</p>
@@ -72,7 +80,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
     <button id="sound" type="button" aria-pressed="true">Sound on</button>
   </div>
 
-  <p class="note">Twenty-six letters, shift and backspace each run a flat steel lever up to its own slot, three slots to a key. Levers from the lower rows pass beneath the keys above them. Every key travels the same distance, so the short top-row levers tip furthest and their hooks rise most in the slots.</p>
+  <div class="finishes" id="finishes" role="group" aria-label="Finish"></div>
+
+  <p class="note">Twenty-six letters, shift and backspace each run a flat <span id="metal">steel</span> lever up to its own slot, three slots to a key. Levers from the lower rows pass beneath the keys above them. Every key travels the same distance, so the short top-row levers tip furthest and their hooks rise most in the slots.</p>
 </main>
 
 <script>
@@ -123,7 +133,28 @@ const HINGES=[3.22,5.82];
 /* ---------- canvas state ---------- */
 let U=60, cssU=30, dpr=1, W=0, H=0, LW=6;
 let layerA=null, layerB=null;
-const DECK='#dadbe4', INK='#303236';
+/* ---------- finishes ----------
+   A metal is a ramp from shadow through body colour to highlight, indexed by the same 0-255 tone the steel used,
+   so every finish keeps the original's light and shade and only changes what the light falls on. */
+const ramp=(a,b,c)=>v=>{v=clamp(v,0,255);const t=v<128?v/128:(v-128)/127,p=v<128?a:b,q=v<128?b:c;
+  return `rgb(${p[0]+(q[0]-p[0])*t|0},${p[1]+(q[1]-p[1])*t|0},${p[2]+(q[2]-p[2])*t|0})`;};
+const STEEL=ramp([0,4,8],[128,132,136],[255,255,255]), GOLD=ramp([26,15,2],[186,140,52],[255,238,176]),
+      BRASS=ramp([24,15,4],[158,120,54],[246,224,160]), COPPER=ramp([20,8,4],[178,102,64],[255,214,182]);
+const SCHEMES={
+  steel:{name:'Steel',metal:'steel',sw:['#dadbe4','#7c8084'],deck:'#dadbe4',hi:'255,255,255',hiA:.8,lo:'90,94,108',ring:STEEL,bar:STEEL,
+    face:['#e6e7ee','#edeef4'],back:['#c21d38','#c9233e'],ink:'#303236',backInk:'#3d0911',shade:'rgba(34,36,46,.4)',backShade:'rgba(50,0,8,.5)',
+    slot:['#0c0d0e','#2b2d30'],rim:'255,255,255',rimA:.75},
+  noir:{name:'Black & gold',metal:'brass',sw:['#1a1a1d','#c79a3c'],deck:'#1b1b1e',hi:'226,190,110',hiA:.55,lo:'0,0,0',ring:GOLD,bar:GOLD,
+    face:['#111113','#19191c'],back:['#c2953a','#d6ab4c'],ink:'#dfbb6a',backInk:'#1c1305',shade:'rgba(0,0,0,.6)',backShade:'rgba(70,42,0,.5)',
+    slot:['#000000','#0b0b0c'],rim:'226,190,110',rimA:.6,pin:'rgba(214,176,96,.5)'},
+  steam:{name:'Steampunk',metal:'copper',sw:['#4b3324','#b0763a'],deck:'#4b3324',hi:'255,214,160',hiA:.35,lo:'20,10,4',ring:BRASS,bar:COPPER,
+    face:['#e7dcc0','#efe6cf'],back:['#7a2a20','#883226'],ink:'#3a2817',backInk:'#f0e3c6',shade:'rgba(50,34,14,.45)',backShade:'rgba(30,4,0,.55)',
+    slot:['#0d0806','#2a1c13'],rim:'255,220,170',rimA:.5,grain:true,screws:true},
+  signal:{name:'Signal red',metal:'steel',sw:['#c3281f','#1d1d20'],deck:'#c3281f',hi:'255,206,196',hiA:.6,lo:'70,8,4',ring:STEEL,bar:STEEL,
+    face:['#1a1a1d','#232326'],back:['#eceae3','#f3f1eb'],ink:'#f2f1ec',backInk:'#b51f18',shade:'rgba(0,0,0,.6)',backShade:'rgba(40,40,44,.35)',
+    slot:['#150504','#3d0f0b'],rim:'255,222,214',rimA:.6}
+};
+let S=SCHEMES.steel;
 const P=(x,y,z)=>{const s=1+KP*z;return [(CX+(x-CX)*s+X0)*U,(CY+(y-CY)*s)*U];};
 function mk(w,h){const c=document.createElement('canvas');c.width=Math.max(1,Math.ceil(w));c.height=Math.max(1,Math.ceil(h));return c;}
 function rr(c,x,y,w,h,r){r=Math.min(r,w/2,h/2);c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath();}
@@ -134,11 +165,10 @@ function soft(c,blur,alpha,dx,dy,draw){
   c.translate(-30000,0);c.fillStyle='#000';draw();c.fill();c.restore();
 }
 // satin steel: one slow sweep of tone around the ring, no mirror bands
-const SATIN=[[0,'#777b7f'],[.083,'#6a6e71'],[.167,'#505456'],[.25,'#45494b'],[.333,'#6a6e71'],[.417,'#84888c'],[.5,'#94989c'],
-             [.583,'#9fa3a7'],[.667,'#8c9094'],[.75,'#767a7e'],[.833,'#858a8e'],[.917,'#8c9094'],[1,'#777b7f']];
+const SATIN=[[0,119],[.083,106],[.167,80],[.25,69],[.333,106],[.417,132],[.5,148],[.583,159],[.667,140],[.75,118],[.833,133],[.917,140],[1,119]];
 function satin(c,w,h){
-  if(c.createConicGradient){const g=c.createConicGradient(0,0,0);SATIN.forEach(s=>g.addColorStop(s[0],s[1]));return g;}
-  const g=c.createLinearGradient(-h/2,-h/2,h/2,h/2);g.addColorStop(0,'#9fa3a7');g.addColorStop(.5,'#777b7f');g.addColorStop(1,'#45494b');return g;
+  if(c.createConicGradient){const g=c.createConicGradient(0,0,0);SATIN.forEach(s=>g.addColorStop(s[0],S.ring(s[1])));return g;}
+  const g=c.createLinearGradient(-h/2,-h/2,h/2,h/2);g.addColorStop(0,S.ring(159));g.addColorStop(.5,S.ring(119));g.addColorStop(1,S.ring(69));return g;
 }
 // a gradient along the light direction that behaves the same on a round key and a long bar
 function lit(c,w,h,stops){const vx=.6*h*h/w/2,vy=h/2,g=c.createLinearGradient(-vx,-vy,vx,vy);stops.forEach(s=>g.addColorStop(s[0],s[1]));return g;}
@@ -156,10 +186,17 @@ function slotPath(c,x,top){
 function buildStatic(){
   layerA=mk(W,H);let c=layerA.getContext('2d');
   // deck: flat powder-coat, one tone
-  rr(c,0,0,W,H,.55*U);c.fillStyle=DECK;c.fill();
+  rr(c,0,0,W,H,.55*U);c.fillStyle=S.deck;c.fill();
   c.save();rr(c,0,0,W,H,.55*U);c.clip();
+  if(S.grain){   // oiled walnut: long, slow grain lines, the same on every build
+    let sd=11;const rnd=()=>(sd=sd*16807%2147483647)/2147483647;
+    for(let i=0;i<110;i++){const y=rnd()*H,a=.035+rnd()*.07,amp=(.02+rnd()*.06)*U,ph=rnd()*6.3,wl=(1.5+rnd()*4)*U,dark=rnd()<.72;
+      c.beginPath();for(let x=0;x<=W+U;x+=U*.25){const yy=y+Math.sin(x/wl+ph)*amp+Math.sin(x/(wl*.37)+ph*2)*amp*.25;x?c.lineTo(x,yy):c.moveTo(x,yy);}
+      c.strokeStyle=dark?`rgba(22,11,4,${a})`:`rgba(255,206,150,${a*.5})`;c.lineWidth=Math.max(1,(.008+rnd()*.03)*U);c.stroke();}
+  }
   const bw=Math.max(2,.025*U);rr(c,bw/2,bw/2,W-bw,H-bw,.55*U-bw/2);const eg=c.createLinearGradient(0,0,0,H);
-  eg.addColorStop(0,'rgba(255,255,255,.8)');eg.addColorStop(.4,'rgba(255,255,255,0)');eg.addColorStop(.6,'rgba(90,94,108,0)');eg.addColorStop(1,'rgba(90,94,108,.4)');c.strokeStyle=eg;c.lineWidth=bw;c.stroke();
+  eg.addColorStop(0,`rgba(${S.hi},${S.hiA})`);eg.addColorStop(.4,`rgba(${S.hi},0)`);eg.addColorStop(.6,`rgba(${S.lo},0)`);eg.addColorStop(1,`rgba(${S.lo},.4)`);c.strokeStyle=eg;c.lineWidth=bw;c.stroke();
+  if(S.pin){const i=.17*U;rr(c,i,i,W-2*i,H-2*i,.55*U-i);c.strokeStyle=S.pin;c.lineWidth=Math.max(1,.014*U);c.stroke();}
 
   // occlusion: the bed under the levers sits a few percent darker than open deck
   const o0=P(-.2,PIV_T+.2,0), o1=P(9.2,ROWY[2],0);
@@ -169,22 +206,30 @@ function buildStatic(){
   // slots cut straight into the deck
   LV.forEach(l=>{
     const top=l.k.sign>0,[a,b]=slotPath(c,l.x,top);
-    const g=c.createLinearGradient(0,a[1],0,b[1]);g.addColorStop(top?0:1,'#0c0d0e');g.addColorStop(top?1:0,'#2b2d30');c.fillStyle=g;c.fill();
+    const g=c.createLinearGradient(0,a[1],0,b[1]);g.addColorStop(top?0:1,S.slot[0]);g.addColorStop(top?1:0,S.slot[1]);c.fillStyle=g;c.fill();
     // the far wall catches light, the near wall is in shade
     c.lineWidth=Math.max(1,.012*U);const e=c.createLinearGradient(a[0],a[1],b[0],b[1]);
-    e.addColorStop(0,'rgba(60,62,72,.35)');e.addColorStop(.5,'rgba(255,255,255,0)');e.addColorStop(1,'rgba(255,255,255,.75)');c.strokeStyle=e;c.stroke();
+    e.addColorStop(0,'rgba(60,62,72,.35)');e.addColorStop(.5,`rgba(${S.rim},0)`);e.addColorStop(1,`rgba(${S.rim},${S.rimA})`);c.strokeStyle=e;c.stroke();
   });
 
   // hinge plates under the space bar: stamped steel, two rivets each
   HINGES.forEach(x=>{
     const a=P(x-.16,5.9,.02), b=P(x+.16,6.36,.02), w=b[0]-a[0], h=b[1]-a[1];
     soft(c,.05*U,.4,.015*U,.04*U,()=>rr(c,a[0],a[1],w,h,.035*U));
-    rr(c,a[0],a[1],w,h,.035*U);const g=c.createLinearGradient(a[0],a[1],b[0],b[1]);g.addColorStop(0,'#a4a8ac');g.addColorStop(1,'#74787c');c.fillStyle=g;c.fill();
+    rr(c,a[0],a[1],w,h,.035*U);const g=c.createLinearGradient(a[0],a[1],b[0],b[1]);g.addColorStop(0,S.bar(164));g.addColorStop(1,S.bar(116));c.fillStyle=g;c.fill();
     c.lineWidth=Math.max(1,.012*U);c.strokeStyle='rgba(20,22,24,.5)';c.stroke();
     [-.085,.085].forEach(dx=>{const q=P(x+dx,6.22,.02), r=.036*U;
-      c.beginPath();c.arc(q[0],q[1],r,0,7);const rg=c.createLinearGradient(q[0]-r,q[1]-r,q[0]+r,q[1]+r);rg.addColorStop(0,'#c4c8cc');rg.addColorStop(1,'#55595d');c.fillStyle=rg;c.fill();
+      c.beginPath();c.arc(q[0],q[1],r,0,7);const rg=c.createLinearGradient(q[0]-r,q[1]-r,q[0]+r,q[1]+r);rg.addColorStop(0,S.bar(196));rg.addColorStop(1,S.bar(85));c.fillStyle=rg;c.fill();
       c.strokeStyle='rgba(20,22,24,.6)';c.stroke();});
   });
+
+  // slotted brass screws hold the deck down at its corners
+  if(S.screws)[[.36,.36,.5],[WU-.36,.36,2.2],[.36,HU-.36,1.3],[WU-.36,HU-.36,2.9]].forEach(([x,y,a])=>{
+    const q=[x*U,y*U],r=.085*U;
+    soft(c,.05*U,.5,.012*U,.03*U,()=>{c.beginPath();c.arc(q[0],q[1],r,0,7);});
+    c.beginPath();c.arc(q[0],q[1],r,0,7);const g=c.createLinearGradient(q[0]-r,q[1]-r,q[0]+r,q[1]+r);g.addColorStop(0,S.ring(200));g.addColorStop(1,S.ring(84));c.fillStyle=g;c.fill();
+    c.lineWidth=Math.max(1,.012*U);c.strokeStyle='rgba(20,12,4,.6)';c.stroke();
+    c.beginPath();c.moveTo(q[0]-Math.cos(a)*r*.82,q[1]-Math.sin(a)*r*.82);c.lineTo(q[0]+Math.cos(a)*r*.82,q[1]+Math.sin(a)*r*.82);c.lineWidth=Math.max(1,.022*U);c.strokeStyle='rgba(24,14,4,.8)';c.stroke();});
 
   // layer B: shade where each lever dives into its slot
   layerB=mk(W,H);c=layerB.getContext('2d');
@@ -201,16 +246,16 @@ function icon(c,k){
     const size=capPx*(k.kind==='num'?.72:1);c.font=`500 ${size}px Besley, Clarendon, Georgia, serif`;c.textAlign='center';c.textBaseline='alphabetic';
     const capA=c.measureText('H').actualBoundingBoxAscent||size*.7;
     // centre on cap height so every legend shares one baseline; Q's tail is allowed to hang
-    c.fillStyle=INK;c.fillText(k.label,0,capA/2);
+    c.fillStyle=S.ink;c.fillText(k.label,0,capA/2);
   }else if(k.kind==='shift'){
-    c.strokeStyle=INK;c.beginPath();[[0,-.2],[.2,.0],[.095,.0],[.095,.18],[-.095,.18],[-.095,.0],[-.2,.0]].forEach((p,i)=>i?c.lineTo(p[0]*u,p[1]*u):c.moveTo(p[0]*u,p[1]*u));c.closePath();c.stroke();
+    c.strokeStyle=S.ink;c.beginPath();[[0,-.2],[.2,.0],[.095,.0],[.095,.18],[-.095,.18],[-.095,.0],[-.2,.0]].forEach((p,i)=>i?c.lineTo(p[0]*u,p[1]*u):c.moveTo(p[0]*u,p[1]*u));c.closePath();c.stroke();
   }else if(k.kind==='back'){
-    c.strokeStyle='#3d0911';c.beginPath();[[-.25,0],[-.1,-.155],[.22,-.155],[.22,.155],[-.1,.155]].forEach((p,i)=>i?c.lineTo(p[0]*u,p[1]*u):c.moveTo(p[0]*u,p[1]*u));c.closePath();c.stroke();
+    c.strokeStyle=S.backInk;c.beginPath();[[-.25,0],[-.1,-.155],[.22,-.155],[.22,.155],[-.1,.155]].forEach((p,i)=>i?c.lineTo(p[0]*u,p[1]*u):c.moveTo(p[0]*u,p[1]*u));c.closePath();c.stroke();
     c.beginPath();c.moveTo(.005*u,-.065*u);c.lineTo(.135*u,.065*u);c.moveTo(.135*u,-.065*u);c.lineTo(.005*u,.065*u);c.stroke();
   }else if(k.kind==='ret'){
-    c.strokeStyle=INK;c.beginPath();c.moveTo(.21*u,-.16*u);c.lineTo(.21*u,.05*u);c.lineTo(-.2*u,.05*u);c.moveTo(-.09*u,-.06*u);c.lineTo(-.2*u,.05*u);c.lineTo(-.09*u,.16*u);c.stroke();
+    c.strokeStyle=S.ink;c.beginPath();c.moveTo(.21*u,-.16*u);c.lineTo(.21*u,.05*u);c.lineTo(-.2*u,.05*u);c.moveTo(-.09*u,-.06*u);c.lineTo(-.2*u,.05*u);c.lineTo(-.09*u,.16*u);c.stroke();
   }else if(k.kind==='emoji'){
-    c.strokeStyle=INK;c.fillStyle=INK;c.beginPath();c.arc(0,0,.19*u,0,7);c.stroke();
+    c.strokeStyle=S.ink;c.fillStyle=S.ink;c.beginPath();c.arc(0,0,.19*u,0,7);c.stroke();
     c.beginPath();c.arc(-.068*u,-.052*u,.027*u,0,7);c.arc(.068*u,-.052*u,.027*u,0,7);c.fill();
     c.beginPath();c.arc(0,.008*u,.108*u,.2,Math.PI-.2);c.stroke();
   }
@@ -233,11 +278,11 @@ function buildSprites(){
     // face: matte enamel, barely lighter than the deck
     path(ring);
     const fg=c.createLinearGradient(0,-h/2,0,h/2);
-    if(k.kind==='back'){fg.addColorStop(0,'#c21d38');fg.addColorStop(1,'#c9233e');}else{fg.addColorStop(0,'#e6e7ee');fg.addColorStop(1,'#edeef4');}
+    const fc=k.kind==='back'?S.back:S.face;fg.addColorStop(0,fc[0]);fg.addColorStop(1,fc[1]);
     c.fillStyle=fg;c.fill();
     c.save();path(ring);c.clip();
     // the ring's own shadow on the face
-    c.save();c.shadowColor=k.kind==='back'?'rgba(50,0,8,.5)':'rgba(34,36,46,.4)';c.shadowBlur=.075*U;c.shadowOffsetX=.012*U;c.shadowOffsetY=.034*U;
+    c.save();c.shadowColor=k.kind==='back'?S.backShade:S.shade;c.shadowBlur=.075*U;c.shadowOffsetX=.012*U;c.shadowOffsetY=.034*U;
     c.lineWidth=.06*U;c.strokeStyle='#000';path(ring-.03*U);c.stroke();c.restore();
     icon(c,k);
     c.restore();
@@ -280,7 +325,7 @@ function frame(){
   for(const l of LV){const st=l.st;c.moveTo(st[NL].sx,st[NL].sy);for(let i=NL+1;i<st.length;i++)c.lineTo(st[i].sx,st[i].sy);}
   for(let i=0;i<9;i++){c.strokeStyle=cast(.022+.002*i);c.lineWidth=LW*(2.7-.24*i);c.stroke();}c.lineCap='butt';
 
-  const steel=v=>{v=v|0;return `rgb(${v},${v+4},${v+8})`;};
+  const steel=S.bar;
   const seg=(A,B)=>{const v=(A.v+B.v)/2;
     c.fillStyle=c.strokeStyle=steel(v*.44);c.beginPath();c.moveTo(A.so[0],A.so[1]);c.lineTo(B.so[0],B.so[1]);c.lineTo(B.si[0],B.si[1]);c.lineTo(A.si[0],A.si[1]);c.closePath();c.fill();c.stroke();
     c.fillStyle=c.strokeStyle=steel(v);c.beginPath();c.moveTo(A.fl[0],A.fl[1]);c.lineTo(A.fr[0],A.fr[1]);c.lineTo(B.fr[0],B.fr[1]);c.lineTo(B.fl[0],B.fl[1]);c.closePath();c.fill();c.stroke();};
@@ -294,7 +339,7 @@ function frame(){
   c.save();c.translate(-LW*.08,0);c.beginPath();for(const l of LV){const st=l.st;c.moveTo(st[NL+5].or[0],st[NL+5].or[1]);for(let i=NL+6;i<st.length;i++)c.lineTo(st[i].or[0],st[i].or[1]);}
   c.strokeStyle='rgba(30,32,35,.8)';c.lineWidth=LW*.16;c.stroke();c.restore();
   c.beginPath();for(const l of LV){const st=l.st;c.moveTo(st[NL+5].or[0],st[NL+5].or[1]);for(let i=NL+4;i>=NL;i--)c.lineTo(st[i].or[0],st[i].or[1]);for(let i=NL;i<st.length;i++)c.lineTo(st[i].ol[0],st[i].ol[1]);}
-  c.strokeStyle='#c9cdd1';c.lineWidth=ew;c.stroke();
+  c.strokeStyle=S.bar(203);c.lineWidth=ew;c.stroke();
   c.drawImage(layerB,0,0);
 
   // key shadows fall on the deck and on the levers beneath: a tight contact shadow and a long soft one
@@ -454,8 +499,22 @@ let rt=0;new ResizeObserver(()=>{clearTimeout(rt);rt=setTimeout(build,60);}).obs
 new MutationObserver(build).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',build);
 
+// the finish: #name in the link wins, then the one picked last time
+const finEl=$('#finishes'),mainEl=$('#main'),metalEl=$('#metal');
+function setScheme(id,keep){
+  if(!SCHEMES[id])return;S=SCHEMES[id];mainEl.dataset.scheme=id;metalEl.textContent=S.metal;
+  for(const b of finEl.children)b.setAttribute('aria-pressed',b.dataset.s===id);
+  if(keep)try{localStorage.setItem('typewriter-finish',id);}catch(_){}
+  build();
+}
+for(const id in SCHEMES){const b=document.createElement('button'),i=document.createElement('i'),o=SCHEMES[id];b.type='button';b.dataset.s=id;
+  i.style.setProperty('--a',o.sw[0]);i.style.setProperty('--b',o.sw[1]);b.append(i,o.name);b.addEventListener('click',()=>{setScheme(id,true);b.blur();});finEl.appendChild(b);}
+const fromHash=()=>location.hash.slice(1);
+let saved='';try{saved=localStorage.getItem('typewriter-finish')||'';}catch(_){}
+window.addEventListener('hashchange',()=>setScheme(fromHash()));
+
 seed('Twenty-eight levers, twenty-eight slots.');newLine();
-build();
+setScheme(SCHEMES[fromHash()]?fromHash():SCHEMES[saved]?saved:'steel');
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const opener='Press any key.';
 if(reduce){for(const ch of opener)type(ch);}
