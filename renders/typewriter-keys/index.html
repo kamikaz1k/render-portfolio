@@ -2,26 +2,21 @@
 <title>Typewriter Keys</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Besley:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=Special+Elite&display=swap">
 <style>
-/* Layout: one object on a quiet bench. A sheet of paper feeds out from behind an enamel deck; controls sit below it. */
+/* Layout: one object on a quiet bench. A sheet of paper feeds out from behind a matte deck; controls sit below it.
+   The deck is a physical object and keeps its own material in both themes; only the page around it changes. */
 :root{
-  --bg:#eceef1; --fg:#23262b; --muted:#646a73; --line:#cdd1d7; --control:#ffffff;
-  --deck-a:#e2e5e9; --deck-b:#d2d6dc; --deck-hi:rgba(255,255,255,.95); --deck-lo:rgba(110,118,130,.5);
-  --cast:38,44,56; --cast-k:1; --engrave:#a9afb8; --engrave-hi:rgba(255,255,255,.85);
-  --paper:#fbfaf5; --paper-edge:#dcd9ce; --ink:#1e2024; --accent:#cf2030;
+  --bg:#f2f2f5; --fg:#23262b; --muted:#646a73; --line:#cfd1d8; --control:#ffffff;
+  --cast:38,40,52; --paper:#fbfaf6; --paper-edge:#dddbd2; --ink:#1e2024; --accent:#c41f3a;
   --display:"Besley","Clarendon","Rockwell",Georgia,serif;
   --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   --typed:"Special Elite","Courier New",Courier,monospace;
 }
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
-  --bg:#17191c; --fg:#e7e9ec; --muted:#959ba4; --line:#353a41; --control:#24272c;
-  --deck-a:#353940; --deck-b:#272a30; --deck-hi:rgba(255,255,255,.16); --deck-lo:rgba(0,0,0,.65);
-  --cast:0,0,0; --cast-k:1.55; --engrave:#1b1d21; --engrave-hi:rgba(255,255,255,.1);
-  --paper:#e9e6dc; --paper-edge:#b9b5a8; --ink:#1e2024; --accent:#e23a48; color-scheme:dark } }
+  --bg:#17181b; --fg:#e7e9ec; --muted:#959ba4; --line:#353a41; --control:#24272c;
+  --cast:0,0,0; --paper:#e9e6dc; --paper-edge:#b9b5a8; --ink:#1e2024; --accent:#e0405a; color-scheme:dark } }
 :root[data-theme="dark"]{
-  --bg:#17191c; --fg:#e7e9ec; --muted:#959ba4; --line:#353a41; --control:#24272c;
-  --deck-a:#353940; --deck-b:#272a30; --deck-hi:rgba(255,255,255,.16); --deck-lo:rgba(0,0,0,.65);
-  --cast:0,0,0; --cast-k:1.55; --engrave:#1b1d21; --engrave-hi:rgba(255,255,255,.1);
-  --paper:#e9e6dc; --paper-edge:#b9b5a8; --ink:#1e2024; --accent:#e23a48; color-scheme:dark }
+  --bg:#17181b; --fg:#e7e9ec; --muted:#959ba4; --line:#353a41; --control:#24272c;
+  --cast:0,0,0; --paper:#e9e6dc; --paper-edge:#b9b5a8; --ink:#1e2024; --accent:#e0405a; color-scheme:dark }
 
 body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.5;
   padding-block:28px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
@@ -41,8 +36,8 @@ header a{color:inherit}
 .ln{white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.5em}
 .ln span{position:relative}
 .point{display:inline-block;width:.55em;height:2px;background:var(--accent);vertical-align:baseline;margin-left:1px}
-.deck{position:relative;z-index:1;border-radius:calc(var(--u,60px)*.5);
-  box-shadow:0 1px 1px rgba(var(--cast),.18),0 14px 30px rgba(var(--cast),.16),0 40px 70px rgba(var(--cast),.10)}
+.deck{position:relative;z-index:1;border-radius:calc(var(--u,60px)*.55);
+  box-shadow:0 1px 1px rgba(var(--cast),.14),0 10px 24px rgba(var(--cast),.10),0 36px 64px rgba(var(--cast),.08)}
 canvas{display:block;width:100%;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;cursor:pointer;border-radius:inherit}
 canvas:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 
@@ -77,7 +72,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
     <button id="sound" type="button" aria-pressed="true">Sound on</button>
   </div>
 
-  <p class="note">Twenty-six letters, shift and backspace each run their own lever up to the comb, threading the gaps between the keys above. The bottom row hangs from the lower rail. Every key travels the same distance, so the short top-row levers swing through a wider angle and their tails jump highest in the comb.</p>
+  <p class="note">Twenty-six letters, shift and backspace each run a flat steel lever up to its own slot, three slots to a key. Levers from the lower rows pass beneath the keys above them. Every key travels the same distance, so the short top-row levers tip furthest and their hooks rise most in the slots.</p>
 </main>
 
 <script>
@@ -87,223 +82,217 @@ const $=s=>document.querySelector(s);
 const cv=$('#kb'), ctx=cv.getContext('2d'), deck=$('#deck'), sheet=$('#sheet');
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 
-/* ---------- geometry, in key pitches (1 = centre-to-centre of two letter keys) ---------- */
-const R=.41;                 // key half-height
-const X0=.93, Y0=.62;        // deck margin to key origin
-const WU=10.86, HU=7.02;     // deck size
-const CX=4.5, CY=3.0;        // view centre for parallax
-const KP=.05;                // parallax per unit height
-const ZP=.15, ZR=.42, TR=.22;// pivot height, key rest height, key travel
-const TAIL=.5;               // lever length beyond the fulcrum
-const PIV_T=.52, PIV_B=5.64; // fulcrum rod, lower rail
-const OX=.30, OY=.62;        // shadow throw per unit height (light from upper left)
-const ROWY=[1.45,2.61,3.77,4.93];
+/* ---------- geometry, in key pitches (1 = centre-to-centre of two letter keys) ----------
+   Ratios are measured off the reference: cap 0.94 of a pitch, ring 11.5% of the cap, rows 1.17 apart,
+   lever bar an eighth of a pitch wide, slots a third of a pitch apart. */
+const R=.47, RW=.108;        // cap radius, ring width
+const X0=.97;                // deck edge to the centre of Q
+const WU=10.94, HU=7.35;     // deck size
+const CX=4.5, CY=3.7;        // view centre for parallax
+const KP=.03;                // parallax per unit height
+const ZP=.04, ZR=.34, TR=.2; // fulcrum height, cap rest height, cap travel
+const TAIL=.42, TAIL_B=.17;  // lever length beyond the fulcrum, inside the slot
+const SLOT_W=.165, SLOT_L=.55, SLOT_LB=.3, LWU=.125;
+const PIV_T=1.25, PIV_B=6.4;// slot lips: the deck edge is the fulcrum
+const OX=.16, OY=.5;         // shadow throw per unit height (soft light from above, a little left)
+const ROWY=[2.02,3.19,4.36,5.53];
 
 const K=[], byId={};
 function add(id,label,x,row,hw,lanes,top,f,kind){
   const y=ROWY[row], pivY=top?PIV_T:PIV_B, d0=Math.abs(y-pivY);
-  const k={id,label,x,y,row,hw,lanes,pivY,sign:top?1:-1,d0,Lr:Math.hypot(d0,ZR-ZP),f,kind,
+  const k={id,label,x,y,row,hw,lanes,pivY,sign:top?1:-1,tail:top?TAIL:TAIL_B,d0,Lr:Math.hypot(d0,ZR-ZP),f,kind,
            p:0,v:0,held:false,must:false,active:false,z:ZR,cy:y,d:d0};
   K.push(k); byId[id]=k; return k;
 }
+// three lanes to a pitch: top row on the key centre, middle row a sixth left, bottom row a sixth right
 [...'QWERTYUIOP'].forEach((c,i)=>add(c,c,i,0,R,[i],true,1.12,'letter'));
-[...'ASDFGHJKL'].forEach((c,i)=>add(c,c,i+.5,1,R,[i+.5-.052],true,1.0,'letter'));
-[...'ZXCVBNM'].forEach((c,i)=>add(c,c,i+1.5,2,R,[i+1.5+.052],true,.9,'letter'));
-add('shift','',.2,2,.62,[.552],true,.85,'shift');
-add('back','',8.8,2,.62,[8.552],true,.85,'back');
-add('num','123',.2,3,.62,[.2],false,.9,'num');
-add('emoji','',1.5,3,R,[1.5],false,.95,'emoji');
-add('space','',4.32,3,2.2,[2.75,5.89],false,.7,'space');
-add('ret','',8.16,3,1.26,[7.45,8.87],false,.8,'ret');
+[...'ASDFGHJKL'].forEach((c,i)=>add(c,c,i+.5,1,R,[i+1/3],true,1.0,'letter'));
+[...'ZXCVBNM'].forEach((c,i)=>add(c,c,i+1.5,2,R,[i+1+2/3],true,.9,'letter'));
+add('shift','',.19,2,.66,[2/3],true,.85,'shift');
+add('back','',8.81,2,.66,[8+2/3],true,.85,'back');
+add('num','123',.19,3,.66,[],false,.9,'num');
+add('emoji','',1.5,3,R,[],false,.95,'emoji');
+add('space','',4.52,3,2.45,[2.95,3.49,5.55,6.09],false,.7,'space');
+add('ret','',8.27,3,1.2,[],false,.8,'ret');
 const LV=[]; K.forEach(k=>k.lanes.forEach(x=>LV.push({k,x})));
-const TOPLANES=LV.filter(l=>l.k.sign>0).map(l=>l.x).sort((a,b)=>a-b);
+const HINGES=[3.22,5.82];
 
 /* ---------- canvas state ---------- */
-let U=60, cssU=30, dpr=1, W=0, H=0, LW=3;
-let layerA=null, layerB=null, pal={};
-const P=(x,y,z)=>{const s=1+KP*z;return [(CX+(x-CX)*s+X0)*U,(CY+(y-CY)*s+Y0)*U];};
+let U=60, cssU=30, dpr=1, W=0, H=0, LW=6;
+let layerA=null, layerB=null;
+const DECK='#dadbe4', INK='#303236';
+const P=(x,y,z)=>{const s=1+KP*z;return [(CX+(x-CX)*s+X0)*U,(CY+(y-CY)*s)*U];};
 function mk(w,h){const c=document.createElement('canvas');c.width=Math.max(1,Math.ceil(w));c.height=Math.max(1,Math.ceil(h));return c;}
 function rr(c,x,y,w,h,r){r=Math.min(r,w/2,h/2);c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath();}
-function readPalette(){
-  const cs=getComputedStyle(document.documentElement), g=n=>cs.getPropertyValue(n).trim();
-  pal={deckA:g('--deck-a'),deckB:g('--deck-b'),hi:g('--deck-hi'),lo:g('--deck-lo'),cast:g('--cast'),castK:parseFloat(g('--cast-k'))||1,
-       engrave:g('--engrave'),engraveHi:g('--engrave-hi')};
-}
-const cast=a=>`rgba(${pal.cast},${Math.min(1,a*pal.castK)})`;
+const cast=a=>`rgba(20,22,28,${a})`;
 // soft shadow of an arbitrary path: draw far off-canvas, let only the blurred shadow land
 function soft(c,blur,alpha,dx,dy,draw){
   c.save();c.shadowColor=cast(alpha);c.shadowBlur=blur;c.shadowOffsetX=30000+dx;c.shadowOffsetY=dy;
   c.translate(-30000,0);c.fillStyle='#000';draw();c.fill();c.restore();
 }
-function steelV(c,y0,y1){const g=c.createLinearGradient(0,y0,0,y1);g.addColorStop(0,'#f3f4f6');g.addColorStop(.35,'#c3c7cc');g.addColorStop(.7,'#8b9097');g.addColorStop(1,'#5d6269');return g;}
-function chrome(c,w,h){
-  if(c.createConicGradient){const g=c.createConicGradient(-2.25,0,0);
-    [[0,'#ffffff'],[.07,'#d4d7db'],[.19,'#7d838a'],[.29,'#eceef0'],[.4,'#959aa1'],[.5,'#5d6269'],[.61,'#cfd3d7'],[.74,'#f8f9fa'],[.87,'#9da2a8'],[1,'#ffffff']].forEach(s=>g.addColorStop(s[0],s[1]));return g;}
-  const g=c.createLinearGradient(-w/2,-h/2,w/2,h/2);g.addColorStop(0,'#fff');g.addColorStop(.45,'#8f949b');g.addColorStop(.6,'#5d6269');g.addColorStop(1,'#e9ebed');return g;
+// satin steel: one slow sweep of tone around the ring, no mirror bands
+const SATIN=[[0,'#777b7f'],[.083,'#6a6e71'],[.167,'#505456'],[.25,'#45494b'],[.333,'#6a6e71'],[.417,'#84888c'],[.5,'#94989c'],
+             [.583,'#9fa3a7'],[.667,'#8c9094'],[.75,'#767a7e'],[.833,'#858a8e'],[.917,'#8c9094'],[1,'#777b7f']];
+function satin(c,w,h){
+  if(c.createConicGradient){const g=c.createConicGradient(0,0,0);SATIN.forEach(s=>g.addColorStop(s[0],s[1]));return g;}
+  const g=c.createLinearGradient(-h/2,-h/2,h/2,h/2);g.addColorStop(0,'#9fa3a7');g.addColorStop(.5,'#777b7f');g.addColorStop(1,'#45494b');return g;
 }
-function screw(c,x,y,r,ang){
-  c.save();c.translate(x,y);
-  c.beginPath();c.arc(0,0,r,0,7);const g=c.createLinearGradient(-r,-r,r,r);g.addColorStop(0,'#fafbfb');g.addColorStop(1,'#8a8f96');c.fillStyle=g;c.fill();
-  c.lineWidth=Math.max(1,r*.22);c.strokeStyle='rgba(40,44,50,.6)';c.stroke();
-  c.rotate(ang);c.beginPath();c.moveTo(-r*.72,0);c.lineTo(r*.72,0);c.lineWidth=Math.max(1,r*.34);c.strokeStyle='rgba(35,38,44,.8)';c.stroke();
-  c.restore();
+// a gradient along the light direction that behaves the same on a round key and a long bar
+function lit(c,w,h,stops){const vx=.6*h*h/w/2,vy=h/2,g=c.createLinearGradient(-vx,-vy,vx,vy);stops.forEach(s=>g.addColorStop(s[0],s[1]));return g;}
+
+function slotPath(c,x,top){
+  const y0=top?PIV_T-SLOT_L:PIV_B, y1=top?PIV_T:PIV_B+SLOT_LB;
+  const a=P(x-SLOT_W/2,y0,0), b=P(x+SLOT_W/2,y1,0), r=(b[0]-a[0])/2;
+  c.beginPath();
+  if(top){c.moveTo(a[0],b[1]);c.lineTo(a[0],a[1]+r);c.arc(a[0]+r,a[1]+r,r,Math.PI,0);c.lineTo(b[0],b[1]);}
+  else{c.moveTo(b[0],a[1]);c.lineTo(b[0],b[1]-r);c.arc(a[0]+r,b[1]-r,r,0,Math.PI);c.lineTo(a[0],a[1]);}
+  c.closePath();return [a,b];
 }
 
 /* ---------- static layers ---------- */
 function buildStatic(){
   layerA=mk(W,H);let c=layerA.getContext('2d');
-  // deck
-  rr(c,0,0,W,H,.5*U);const dg=c.createLinearGradient(0,0,0,H);dg.addColorStop(0,pal.deckA);dg.addColorStop(1,pal.deckB);c.fillStyle=dg;c.fill();
-  c.save();rr(c,0,0,W,H,.5*U);c.clip();
-  const bw=Math.max(2,.03*U);rr(c,bw/2,bw/2,W-bw,H-bw,.5*U-bw/2);const eg=c.createLinearGradient(0,0,0,H);eg.addColorStop(0,pal.hi);eg.addColorStop(.5,'rgba(128,128,128,0)');eg.addColorStop(1,pal.lo);c.strokeStyle=eg;c.lineWidth=bw;c.stroke();
+  // deck: flat powder-coat, one tone
+  rr(c,0,0,W,H,.55*U);c.fillStyle=DECK;c.fill();
+  c.save();rr(c,0,0,W,H,.55*U);c.clip();
+  const bw=Math.max(2,.025*U);rr(c,bw/2,bw/2,W-bw,H-bw,.55*U-bw/2);const eg=c.createLinearGradient(0,0,0,H);
+  eg.addColorStop(0,'rgba(255,255,255,.8)');eg.addColorStop(.4,'rgba(255,255,255,0)');eg.addColorStop(.6,'rgba(90,94,108,0)');eg.addColorStop(1,'rgba(90,94,108,.4)');c.strokeStyle=eg;c.lineWidth=bw;c.stroke();
+
+  // occlusion: the bed under the levers sits a few percent darker than open deck
+  const o0=P(-.2,PIV_T+.2,0), o1=P(9.2,ROWY[2],0);
+  soft(c,.4*U,.2,0,0,()=>rr(c,o0[0],o0[1],o1[0]-o0[0],o1[1]-o0[1],.4*U));
   c.restore();
 
-  // rod and rail shadows on the deck
-  const rod=(y,x0,x1)=>{const a=P(x0,y-.035,ZP),b=P(x1,y+.035,ZP);return [a[0],a[1],b[0]-a[0],b[1]-a[1]];};
-  [[PIV_T,-.3,9.3],[PIV_B,-.12,9.3]].forEach(r=>{const q=rod(...r);soft(c,.05*U,.3,OX*ZP*U,OY*ZP*U,()=>rr(c,q[0],q[1],q[2],q[3],q[3]/2));});
+  // slots cut straight into the deck
+  LV.forEach(l=>{
+    const top=l.k.sign>0,[a,b]=slotPath(c,l.x,top);
+    const g=c.createLinearGradient(0,a[1],0,b[1]);g.addColorStop(top?0:1,'#0c0d0e');g.addColorStop(top?1:0,'#2b2d30');c.fillStyle=g;c.fill();
+    // the far wall catches light, the near wall is in shade
+    c.lineWidth=Math.max(1,.012*U);const e=c.createLinearGradient(a[0],a[1],b[0],b[1]);
+    e.addColorStop(0,'rgba(60,62,72,.35)');e.addColorStop(.5,'rgba(255,255,255,0)');e.addColorStop(1,'rgba(255,255,255,.75)');c.strokeStyle=e;c.stroke();
+  });
 
-  // comb: a bar with 28 teeth gaps, one per lever
-  const ZC=.12, a=P(-.38,-.16,ZC), b=P(9.38,.36,ZC), cw=b[0]-a[0], ch=b[1]-a[1];
-  soft(c,.07*U,.34,OX*ZC*U,OY*ZC*U,()=>rr(c,a[0],a[1],cw,ch,.04*U));
-  rr(c,a[0],a[1],cw,ch,.04*U);const cg=c.createLinearGradient(0,a[1],0,b[1]);cg.addColorStop(0,'#eef0f2');cg.addColorStop(.18,'#b8bcc2');cg.addColorStop(.3,'#9a9fa6');cg.addColorStop(1,'#b4b8be');c.fillStyle=cg;c.fill();
-  c.lineWidth=Math.max(1,.012*U);c.strokeStyle='rgba(40,44,50,.45)';c.stroke();
-  // brushed highlight line on the bar
-  c.fillStyle='rgba(255,255,255,.55)';c.fillRect(a[0]+.05*U,a[1]+.022*U,cw-.1*U,Math.max(1,.012*U));
-  const gw=.076;
-  TOPLANES.forEach(x=>{const t=P(x-gw/2,.0,ZC),u=P(x+gw/2,.40,ZC),w=u[0]-t[0];
-    c.beginPath();c.moveTo(t[0],u[1]);c.lineTo(t[0],t[1]+w/2);c.arc(t[0]+w/2,t[1]+w/2,w/2,Math.PI,0);c.lineTo(u[0],u[1]);c.closePath();
-    const sg=c.createLinearGradient(t[0],0,u[0],0);sg.addColorStop(0,'#0d0f12');sg.addColorStop(1,'#2c3036');c.fillStyle=sg;c.fill();});
-  [[-.24,.7],[9.24,2.1]].forEach(s=>{const q=P(s[0],-.08,ZC);screw(c,q[0],q[1],.05*U,s[1]);});
+  // hinge plates under the space bar: stamped steel, two rivets each
+  HINGES.forEach(x=>{
+    const a=P(x-.16,5.9,.02), b=P(x+.16,6.36,.02), w=b[0]-a[0], h=b[1]-a[1];
+    soft(c,.05*U,.4,.015*U,.04*U,()=>rr(c,a[0],a[1],w,h,.035*U));
+    rr(c,a[0],a[1],w,h,.035*U);const g=c.createLinearGradient(a[0],a[1],b[0],b[1]);g.addColorStop(0,'#a4a8ac');g.addColorStop(1,'#74787c');c.fillStyle=g;c.fill();
+    c.lineWidth=Math.max(1,.012*U);c.strokeStyle='rgba(20,22,24,.5)';c.stroke();
+    [-.085,.085].forEach(dx=>{const q=P(x+dx,6.22,.02), r=.036*U;
+      c.beginPath();c.arc(q[0],q[1],r,0,7);const rg=c.createLinearGradient(q[0]-r,q[1]-r,q[0]+r,q[1]+r);rg.addColorStop(0,'#c4c8cc');rg.addColorStop(1,'#55595d');c.fillStyle=rg;c.fill();
+      c.strokeStyle='rgba(20,22,24,.6)';c.stroke();});
+  });
 
-  // debossed badge
-  const q=P(4.5,6.1,0);c.font=`600 ${.15*U}px Besley, Georgia, serif`;c.textAlign='center';c.textBaseline='middle';
-  const txt='K A M I   K E Y S   ·   M O D E L   2 8';
-  c.fillStyle=pal.engraveHi;c.fillText(txt,q[0],q[1]+Math.max(1,.012*U));c.fillStyle=pal.engrave;c.fillText(txt,q[0],q[1]);
-
-  // layer B: rods, collars, brackets (drawn over the levers)
+  // layer B: shade where each lever dives into its slot
   layerB=mk(W,H);c=layerB.getContext('2d');
-  const drawRod=(y,x0,x1,lanes)=>{
-    const q=rod(y,x0,x1);rr(c,q[0],q[1],q[2],q[3],q[3]/2);c.fillStyle=steelV(c,q[1],q[1]+q[3]);c.fill();
-    c.lineWidth=Math.max(1,.01*U);c.strokeStyle='rgba(40,44,50,.5)';c.stroke();
-    lanes.forEach(x=>{const t=P(x-.05,y-.062,ZP+.02),u=P(x+.05,y+.062,ZP+.02);
-      rr(c,t[0],t[1],u[0]-t[0],u[1]-t[1],.018*U);c.fillStyle=steelV(c,t[1]-.02*U,u[1]);c.fill();c.strokeStyle='rgba(35,38,44,.65)';c.stroke();});
-    [[x0-.02,.4],[x1+.02,1.9]].forEach((e,i)=>{const t=P(e[0]-.1,y-.15,ZP+.03),u=P(e[0]+.1,y+.15,ZP+.03);
-      soft(c,.04*U,.3,.04*U,.08*U,()=>rr(c,t[0],t[1],u[0]-t[0],u[1]-t[1],.03*U));
-      rr(c,t[0],t[1],u[0]-t[0],u[1]-t[1],.03*U);const g=c.createLinearGradient(t[0],t[1],u[0],u[1]);g.addColorStop(0,'#eceef0');g.addColorStop(1,'#959aa1');c.fillStyle=g;c.fill();c.strokeStyle='rgba(35,38,44,.55)';c.stroke();
-      screw(c,(t[0]+u[0])/2,(t[1]+u[1])/2,.048*U,e[1]+y);});
-  };
-  drawRod(PIV_T,-.3,9.3,TOPLANES);
-  drawRod(PIV_B,-.12,9.3,LV.filter(l=>l.k.sign<0).map(l=>l.x));
+  const s0=P(-.05,PIV_T,0), s1=P(9.05,PIV_T+.12,0);
+  soft(c,.12*U,.14,0,0,()=>rr(c,s0[0],s0[1],s1[0]-s0[0],s1[1]-s0[1],.05*U));
 }
 
 /* ---------- key sprites ---------- */
 const shadowSprites={};
+let capPx=0;   // font size that gives the measured cap height
 function icon(c,k){
-  const u=U, s=Math.max(1.5,.045*u);c.lineWidth=s;c.lineCap='round';c.lineJoin='round';
-  const ink='#23262b';
+  const u=U, s=Math.max(1.5,.05*u);c.lineWidth=s;c.lineCap='round';c.lineJoin='round';
   if(k.kind==='letter'||k.kind==='num'){
-    const size=(k.kind==='num'?.33:.49)*u;c.font=`500 ${size}px Besley, Clarendon, Georgia, serif`;c.textAlign='center';c.textBaseline='alphabetic';
-    const m=c.measureText(k.label), asc=m.actualBoundingBoxAscent||size*.7, dsc=m.actualBoundingBoxDescent||0;
-    const cap=c.measureText('H'), capA=cap.actualBoundingBoxAscent||size*.7;
+    const size=capPx*(k.kind==='num'?.72:1);c.font=`500 ${size}px Besley, Clarendon, Georgia, serif`;c.textAlign='center';c.textBaseline='alphabetic';
+    const capA=c.measureText('H').actualBoundingBoxAscent||size*.7;
     // centre on cap height so every legend shares one baseline; Q's tail is allowed to hang
-    c.fillStyle=ink;c.fillText(k.label,0,capA/2+.004*u);
+    c.fillStyle=INK;c.fillText(k.label,0,capA/2);
   }else if(k.kind==='shift'){
-    c.strokeStyle=ink;c.beginPath();[[0,-.17],[.17,.0],[.08,.0],[.08,.15],[-.08,.15],[-.08,.0],[-.17,.0]].forEach((p,i)=>i?c.lineTo(p[0]*u,p[1]*u):c.moveTo(p[0]*u,p[1]*u));c.closePath();c.stroke();
+    c.strokeStyle=INK;c.beginPath();[[0,-.2],[.2,.0],[.095,.0],[.095,.18],[-.095,.18],[-.095,.0],[-.2,.0]].forEach((p,i)=>i?c.lineTo(p[0]*u,p[1]*u):c.moveTo(p[0]*u,p[1]*u));c.closePath();c.stroke();
   }else if(k.kind==='back'){
-    c.strokeStyle='#fff';c.beginPath();[[-.21,0],[-.08,-.13],[.19,-.13],[.19,.13],[-.08,.13]].forEach((p,i)=>i?c.lineTo(p[0]*u,p[1]*u):c.moveTo(p[0]*u,p[1]*u));c.closePath();c.stroke();
-    c.beginPath();c.moveTo(.01*u,-.055*u);c.lineTo(.12*u,.055*u);c.moveTo(.12*u,-.055*u);c.lineTo(.01*u,.055*u);c.stroke();
+    c.strokeStyle='#3d0911';c.beginPath();[[-.25,0],[-.1,-.155],[.22,-.155],[.22,.155],[-.1,.155]].forEach((p,i)=>i?c.lineTo(p[0]*u,p[1]*u):c.moveTo(p[0]*u,p[1]*u));c.closePath();c.stroke();
+    c.beginPath();c.moveTo(.005*u,-.065*u);c.lineTo(.135*u,.065*u);c.moveTo(.135*u,-.065*u);c.lineTo(.005*u,.065*u);c.stroke();
   }else if(k.kind==='ret'){
-    c.strokeStyle=ink;c.beginPath();c.moveTo(.17*u,-.13*u);c.lineTo(.17*u,.04*u);c.lineTo(-.16*u,.04*u);c.moveTo(-.07*u,-.05*u);c.lineTo(-.16*u,.04*u);c.lineTo(-.07*u,.13*u);c.stroke();
+    c.strokeStyle=INK;c.beginPath();c.moveTo(.21*u,-.16*u);c.lineTo(.21*u,.05*u);c.lineTo(-.2*u,.05*u);c.moveTo(-.09*u,-.06*u);c.lineTo(-.2*u,.05*u);c.lineTo(-.09*u,.16*u);c.stroke();
   }else if(k.kind==='emoji'){
-    c.strokeStyle=ink;c.fillStyle=ink;c.beginPath();c.arc(0,0,.16*u,0,7);c.stroke();
-    c.beginPath();c.arc(-.058*u,-.045*u,.022*u,0,7);c.arc(.058*u,-.045*u,.022*u,0,7);c.fill();
-    c.beginPath();c.arc(0,.005*u,.092*u,.2,Math.PI-.2);c.stroke();
+    c.strokeStyle=INK;c.fillStyle=INK;c.beginPath();c.arc(0,0,.19*u,0,7);c.stroke();
+    c.beginPath();c.arc(-.068*u,-.052*u,.027*u,0,7);c.arc(.068*u,-.052*u,.027*u,0,7);c.fill();
+    c.beginPath();c.arc(0,.008*u,.108*u,.2,Math.PI-.2);c.stroke();
   }
 }
 function buildSprites(){
   const pad=Math.ceil(2*dpr);
+  const probe=mk(4,4).getContext('2d');probe.font='500 100px Besley, Clarendon, Georgia, serif';
+  capPx=.375*U*100/(probe.measureText('H').actualBoundingBoxAscent||70);
   K.forEach(k=>{
     const w=2*k.hw*U, h=2*R*U, s=mk(w+2*pad,h+2*pad), c=s.getContext('2d');
     c.translate(s.width/2,s.height/2);
     const path=i=>rr(c,-w/2+i,-h/2+i,w-2*i,h-2*i,h/2);
-    const ring=.066*U, groove=.02*U;
-    // chrome bezel
-    path(0);c.fillStyle=chrome(c,w,h);c.fill();
-    c.lineWidth=Math.max(1,.014*U);c.strokeStyle='rgba(32,36,42,.6)';path(c.lineWidth/2);c.stroke();
-    // bright inner lip, then the dark groove where the glass seats
-    path(ring*.55);c.strokeStyle='rgba(255,255,255,.55)';c.lineWidth=Math.max(1,.012*U);c.stroke();
-    path(ring);const gg=c.createLinearGradient(0,-h/2,0,h/2);gg.addColorStop(0,'#2c3036');gg.addColorStop(1,'#70757c');c.fillStyle=gg;c.fill();
-    // legend card
-    const fi=ring+groove;path(fi);
+    const ring=RW*U, e=Math.max(1,.019*U);
+    // ring body
+    path(0);c.fillStyle=satin(c,w,h);c.fill();
+    // rolled profile: the outer shoulder is lit toward the light and dark away from it, the inner shoulder the reverse
+    c.lineWidth=e;
+    path(e/2);c.strokeStyle=lit(c,w,h,[[0,'rgba(255,255,255,.85)'],[.3,'rgba(255,255,255,.4)'],[.5,'rgba(255,255,255,0)'],[.62,'rgba(8,10,12,0)'],[1,'rgba(8,10,12,.7)']]);c.stroke();
+    path(ring-e/2);c.strokeStyle=lit(c,w,h,[[0,'rgba(8,10,12,.55)'],[.38,'rgba(8,10,12,0)'],[.5,'rgba(255,255,255,0)'],[.72,'rgba(255,255,255,.45)'],[1,'rgba(255,255,255,.88)']]);c.stroke();
+    // face: matte enamel, barely lighter than the deck
+    path(ring);
     const fg=c.createLinearGradient(0,-h/2,0,h/2);
-    if(k.kind==='back'){fg.addColorStop(0,'#e23344');fg.addColorStop(1,'#b3101f');}else{fg.addColorStop(0,'#ffffff');fg.addColorStop(1,'#e9e9e3');}
+    if(k.kind==='back'){fg.addColorStop(0,'#c21d38');fg.addColorStop(1,'#c9233e');}else{fg.addColorStop(0,'#e6e7ee');fg.addColorStop(1,'#edeef4');}
     c.fillStyle=fg;c.fill();
-    c.save();path(fi);c.clip();
-    // shadow the bezel throws onto the card
-    c.save();c.shadowColor=k.kind==='back'?'rgba(60,0,8,.55)':'rgba(30,34,44,.42)';c.shadowBlur=.07*U;c.shadowOffsetX=.022*U;c.shadowOffsetY=.04*U;
-    c.lineWidth=.06*U;c.strokeStyle='#000';path(fi-.03*U);c.stroke();c.restore();
+    c.save();path(ring);c.clip();
+    // the ring's own shadow on the face
+    c.save();c.shadowColor=k.kind==='back'?'rgba(50,0,8,.5)':'rgba(34,36,46,.4)';c.shadowBlur=.075*U;c.shadowOffsetX=.012*U;c.shadowOffsetY=.034*U;
+    c.lineWidth=.06*U;c.strokeStyle='#000';path(ring-.03*U);c.stroke();c.restore();
     icon(c,k);
-    // glass: a soft crescent of sky in the upper half, a thin catch-light low right
-    c.save();rr(c,-w/2+fi,-h/2+fi-h*.36,w-2*fi,h-2*fi,h/2);c.clip();
-    const hg=c.createLinearGradient(0,-h/2,0,h*.14);hg.addColorStop(0,'rgba(255,255,255,.62)');hg.addColorStop(1,'rgba(255,255,255,.04)');
-    c.fillStyle=hg;c.fillRect(-w/2,-h/2,w,h);c.restore();
-    c.lineWidth=Math.max(1,.016*U);const cl=c.createLinearGradient(-w/2,-h/2,w/2,h/2);cl.addColorStop(.6,'rgba(255,255,255,0)');cl.addColorStop(1,'rgba(255,255,255,.7)');
-    c.strokeStyle=cl;path(fi+.03*U);c.stroke();
     c.restore();
     k.spr=s;
-    const d=mk(s.width,s.height), dc=d.getContext('2d');dc.translate(d.width/2,d.height/2);rr(dc,-w/2,-h/2,w,h,h/2);dc.fillStyle='#161d28';dc.fill();k.dark=d;
+    const d=mk(s.width,s.height), dc=d.getContext('2d');dc.translate(d.width/2,d.height/2);rr(dc,-w/2,-h/2,w,h,h/2);dc.fillStyle='#14161b';dc.fill();k.dark=d;
     const key=k.hw.toFixed(2);
-    if(!shadowSprites[key]||shadowSprites[key].u!==U||shadowSprites[key].pal!==pal){
-      const m=.34*U, sh=mk(w+2*m,h+2*m), sc=sh.getContext('2d');
-      sc.shadowColor=`rgba(${pal.cast},1)`;sc.shadowBlur=.11*U;sc.shadowOffsetX=30000;sc.translate(-30000,0);
-      rr(sc,m+.02*U,m+.02*U,w-.04*U,h-.04*U,h/2);sc.fillStyle='#000';sc.fill();
-      sh.u=U;sh.pal=pal;shadowSprites[key]=sh;
+    if(!shadowSprites[key]||shadowSprites[key].u!==U){
+      const m=.5*U, sh=mk(w+2*m,h+2*m), sc=sh.getContext('2d');
+      sc.shadowColor='rgba(20,22,28,1)';sc.shadowBlur=.17*U;sc.shadowOffsetX=30000;sc.translate(-30000,0);
+      rr(sc,m+.03*U,m+.03*U,w-.06*U,h-.06*U,h/2);sc.fillStyle='#000';sc.fill();
+      sh.u=U;shadowSprites[key]=sh;
     }
     k.sh=shadowSprites[key];
   });
 }
 
 /* ---------- frame ---------- */
-const mix=(a,b,t)=>Math.round(a+(b-a)*t);
 function frame(){
   if(!layerA||!K[0].spr)return;
   const c=ctx;c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,W,H);c.drawImage(layerA,0,0);
-  for(const k of K){const z=ZR-TR*k.p, dz=z-ZP;k.z=z;k.d=Math.sqrt(k.Lr*k.Lr-dz*dz);k.cy=k.pivY+k.sign*k.d;}
-  c.lineCap='round';
+  for(const k of K){const z=ZR-TR*k.p, dz=z-ZP;k.z=z;
+    if(k.lanes.length){k.d=Math.sqrt(k.Lr*k.Lr-dz*dz);k.cy=k.pivY+k.sign*k.d;}}
 
-  // lever shadows: the gap between a lever and its shadow widens toward the key, and closes as the key goes down
-  c.strokeStyle=cast(.26);c.lineWidth=LW*1.5;c.beginPath();
+  // lever shadows: the gap between a bar and its shadow widens toward the key, and closes as the key goes down
+  c.lineCap='butt';c.lineJoin='round';
+  c.beginPath();
   for(const l of LV){const k=l.k,a=P(l.x,k.pivY,ZP),b=P(l.x,k.cy,k.z);
     c.moveTo(a[0]+OX*ZP*U,a[1]+OY*ZP*U);c.lineTo(b[0]+OX*k.z*U,b[1]+OY*k.z*U);}
-  c.stroke();
+  c.strokeStyle=cast(.13);c.lineWidth=LW*1.5;c.stroke();
+  c.strokeStyle=cast(.2);c.lineWidth=LW*.9;c.stroke();
 
-  // tails in the comb: each rises by travel x tail / lever length, so short levers jump highest
-  for(const l of LV){const k=l.k;if(k.sign<0)continue;
-    const tz=ZP-(k.z-ZP)/k.d*TAIL, t=clamp(tz/.15,0,1), a=P(l.x,k.pivY,ZP), b=P(l.x,k.pivY-TAIL+.06,tz);
-    c.strokeStyle=`rgb(${mix(52,238,t)},${mix(56,241,t)},${mix(62,244,t)})`;c.lineWidth=LW*(.9+.25*t);
-    c.beginPath();c.moveTo(a[0],a[1]);c.lineTo(b[0],b[1]);c.stroke();
-    c.fillStyle=c.strokeStyle;c.beginPath();c.arc(b[0],b[1],LW*(.62+.4*t),0,7);c.fill();
-    if(t>.55){c.fillStyle=`rgba(255,255,255,${(t-.55)*1.6})`;c.beginPath();c.arc(b[0]-LW*.2,b[1]-LW*.2,LW*.3,0,7);c.fill();}
+  // each lever is one flat bar: hook in the slot, over the lip, down to its key
+  c.lineCap='round';
+  for(const l of LV){const k=l.k;
+    l.tz=ZP-(k.z-ZP)/k.d*k.tail;                    // the hook rises by travel x tail / lever length: short levers jump most
+    l.h=P(l.x,k.pivY-k.sign*k.tail,l.tz);l.a=P(l.x,k.pivY,ZP);l.b=P(l.x,k.cy,k.z);}
+  const bars=()=>{c.beginPath();for(const l of LV){c.moveTo(l.h[0],l.h[1]);c.lineTo(l.a[0],l.a[1]);c.lineTo(l.b[0],l.b[1]);}};
+  bars();c.strokeStyle='#2a2c2f';c.lineWidth=LW;c.stroke();                                   // shaded edge
+  c.save();c.translate(-LW*.09,0);bars();c.strokeStyle='#74787c';c.lineWidth=LW*.8;c.stroke();c.restore();   // face
+  c.save();c.translate(-LW*.4,0);bars();c.strokeStyle='#a9adb1';c.lineWidth=Math.max(1,LW*.13);c.stroke();c.restore(); // lit chamfer
+  // hooks sit below the deck surface: the deeper, the darker
+  for(const l of LV){const t=clamp((l.tz+.2)/.21,0,1), a=(1-t)*.74;
+    if(a>.01){c.strokeStyle=`rgba(9,10,11,${a})`;c.lineWidth=LW+1;c.lineCap='butt';c.beginPath();c.moveTo(l.h[0],l.h[1]);c.lineTo(l.a[0],l.a[1]);c.stroke();
+      c.fillStyle=c.strokeStyle;c.beginPath();c.arc(l.h[0],l.h[1],LW/2+.5,l.k.sign>0?Math.PI:0,l.k.sign>0?0:Math.PI);c.fill();}
+    if(t>.3){c.strokeStyle=`rgba(226,229,233,${(t-.3)*.9})`;c.lineWidth=Math.max(1,LW*.13);c.lineCap='round';
+      c.beginPath();if(l.k.sign>0)c.arc(l.h[0],l.h[1],LW*.3,Math.PI*1.05,Math.PI*1.6);else c.arc(l.h[0],l.h[1],LW*.3,Math.PI*.7,Math.PI*1.1);c.stroke();}
   }
-
-  // levers: dark edge, steel face, a thin highlight on the lit side
-  c.beginPath();
-  for(const l of LV){const k=l.k,a=P(l.x,k.pivY,ZP),b=P(l.x,k.cy,k.z);c.moveTo(a[0],a[1]);c.lineTo(b[0],b[1]);}
-  c.strokeStyle='#3d4249';c.lineWidth=LW;c.stroke();
-  c.strokeStyle='#a3a8af';c.lineWidth=LW*.62;c.stroke();
-  c.save();c.translate(-LW*.14,0);c.strokeStyle='rgba(248,249,250,.9)';c.lineWidth=Math.max(1,LW*.2);c.stroke();c.restore();
-
   c.drawImage(layerB,0,0);
 
-  // key shadows fall on the deck and on the levers beneath
+  // key shadows fall on the deck and on the levers beneath: a tight contact shadow and a long soft one
   for(const k of K){const q=P(k.x,k.cy,k.z),s=k.sh,zz=k.z*U;
-    c.globalAlpha=Math.min(1,.30*pal.castK);c.drawImage(s,q[0]-s.width/2+OX*zz,q[1]-s.height/2+OY*zz);
-    c.globalAlpha=Math.min(1,.26*pal.castK);c.drawImage(s,q[0]-s.width/2+OX*zz*.3,q[1]-s.height/2+OY*zz*.3);}
+    c.globalAlpha=.36;c.drawImage(s,q[0]-s.width/2+OX*zz,q[1]-s.height/2+OY*zz);
+    c.globalAlpha=.30;c.drawImage(s,q[0]-s.width/2+OX*zz*.3,q[1]-s.height/2+OY*zz*.3);}
   c.globalAlpha=1;
 
-  for(const k of K){const q=P(k.x,k.cy,k.z),s=k.spr,sc=1-.045*k.p,w=s.width*sc,h=s.height*sc;
+  for(const k of K){const q=P(k.x,k.cy,k.z),s=k.spr,sc=1-.04*k.p,w=s.width*sc,h=s.height*sc;
     c.drawImage(s,q[0]-w/2,q[1]-h/2,w,h);
-    if(k.p>.01){c.globalAlpha=.22*Math.min(1,k.p);c.drawImage(k.dark,q[0]-w/2,q[1]-h/2,w,h);c.globalAlpha=1;}}
+    if(k.p>.01){c.globalAlpha=.12*Math.min(1,k.p);c.drawImage(k.dark,q[0]-w/2,q[1]-h/2,w,h);c.globalAlpha=1;}}
 }
 
 /* ---------- motion: each lever is a mass between two stops ---------- */
@@ -378,7 +367,7 @@ function act(k,ch){   // what a key does to the page, besides moving
 }
 function hit(e){
   const r=cv.getBoundingClientRect(),u=r.width/WU,s=1+KP*ZR;
-  const x=((e.clientX-r.left)/u-X0-CX)/s+CX, y=((e.clientY-r.top)/u-Y0-CY)/s+CY;
+  const x=((e.clientX-r.left)/u-X0-CX)/s+CX, y=((e.clientY-r.top)/u-CY)/s+CY;
   let best=null,bd=1e9;
   for(const k of K){const dx=Math.max(0,Math.abs(x-k.x)-(k.hw-R)),dy=Math.abs(y-k.y);if(dx>.58||dy>.58)continue;const d=dx*dx+dy*dy;if(d<bd){bd=d;best=k;}}
   return best;
@@ -444,15 +433,15 @@ soundBtn.addEventListener('click',()=>{soundOn=!soundOn;soundBtn.textContent=sou
 /* ---------- sizing, theme, boot ---------- */
 function build(){
   const w=deck.clientWidth;if(!w)return;
-  dpr=Math.min(window.devicePixelRatio||1,3);cssU=w/WU;U=cssU*dpr;W=Math.round(w*dpr);H=Math.round(HU*cssU*dpr);LW=Math.max(1.5,.046*U);
+  dpr=Math.min(window.devicePixelRatio||1,3);cssU=w/WU;U=cssU*dpr;W=Math.round(w*dpr);H=Math.round(HU*cssU*dpr);LW=Math.max(2,LWU*U);
   cv.width=W;cv.height=H;cv.style.height=(HU*cssU)+'px';deck.style.setProperty('--u',cssU+'px');
-  readPalette();pal=Object.assign({},pal);buildStatic();buildSprites();frame();
+  buildStatic();buildSprites();frame();
 }
 let rt=0;new ResizeObserver(()=>{clearTimeout(rt);rt=setTimeout(build,60);}).observe(deck);
 new MutationObserver(build).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',build);
 
-seed('Twenty-eight levers, one for every key.');newLine();
+seed('Twenty-eight levers, twenty-eight slots.');newLine();
 build();
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const opener='Press any key.';
