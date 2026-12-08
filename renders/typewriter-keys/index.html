@@ -168,8 +168,8 @@ function soft(c,blur,alpha,dx,dy,draw){
 // satin steel: one slow sweep of tone around the ring, no mirror bands
 const SATIN=[[0,119],[.083,106],[.167,80],[.25,69],[.333,106],[.417,132],[.5,148],[.583,159],[.667,140],[.75,118],[.833,133],[.917,140],[1,119]];
 function satin(c,w,h){
-  if(c.createConicGradient){const g=c.createConicGradient(0,0,0);SATIN.forEach(s=>g.addColorStop(s[0],S.ring(s[1])));return g;}
-  const g=c.createLinearGradient(-h/2,-h/2,h/2,h/2);g.addColorStop(0,S.ring(159));g.addColorStop(.5,S.ring(119));g.addColorStop(1,S.ring(69));return g;
+  if(c.createConicGradient){const g=c.createConicGradient(0,0,0);SATIN.forEach(s=>g.addColorStop(s[0],S.ring(128+(s[1]-119)*.55)));return g;}
+  const g=c.createLinearGradient(-h/2,-h/2,h/2,h/2);g.addColorStop(0,S.ring(170));g.addColorStop(.5,S.ring(150));g.addColorStop(1,S.ring(125));return g;
 }
 // a gradient along the light direction that behaves the same on a round key and a long bar
 function lit(c,w,h,stops){const vx=.6*h*h/w/2,vy=h/2,g=c.createLinearGradient(-vx,-vy,vx,vy);stops.forEach(s=>g.addColorStop(s[0],s[1]));return g;}
@@ -272,10 +272,24 @@ function buildSprites(){
     const ring=RW*U, e=Math.max(1,.019*U);
     // ring body
     path(0);c.fillStyle=satin(c,w,h);c.fill();
-    // rolled profile: the outer shoulder is lit toward the light and dark away from it, the inner shoulder the reverse
-    c.lineWidth=e;
-    path(e/2);c.strokeStyle=lit(c,w,h,[[0,'rgba(255,255,255,.85)'],[.3,'rgba(255,255,255,.4)'],[.5,'rgba(255,255,255,0)'],[.62,'rgba(8,10,12,0)'],[1,'rgba(8,10,12,.7)']]);c.stroke();
-    path(ring-e/2);c.strokeStyle=lit(c,w,h,[[0,'rgba(8,10,12,.55)'],[.38,'rgba(8,10,12,0)'],[.5,'rgba(255,255,255,0)'],[.72,'rgba(255,255,255,.45)'],[1,'rgba(255,255,255,.88)']]);c.stroke();
+    // the ring is a rolled bead with a fine lip inside it. A bead shows its curve in two ways: it darkens toward its
+    // edges, and its highlight is a thin line that sits off the crest toward the light, so it rides near the outer edge
+    // along the top of the key and near the inner edge along the bottom.
+    c.save();path(0);c.clip();
+    const hl=S.ring(255), sh=ring*.2;
+    c.lineWidth=ring*.5;path(0);c.strokeStyle=lit(c,w,h,[[0,'rgba(8,10,12,.16)'],[.5,'rgba(8,10,12,.24)'],[1,'rgba(8,10,12,.5)']]);c.stroke();
+    c.lineWidth=ring*.2;path(0);c.strokeStyle=lit(c,w,h,[[0,'rgba(255,255,255,.5)'],[.35,'rgba(255,255,255,0)'],[.6,'rgba(8,10,12,0)'],[1,'rgba(8,10,12,.5)']]);c.stroke();
+    c.save();c.translate(-.37*sh,-.93*sh);
+    const crest=()=>rr(c,-w/2+ring*.4,-h/2+ring*.4,w-ring*.8,h-ring*.8,h/2);
+    crest();c.strokeStyle=hl;c.globalAlpha=.16;c.lineWidth=ring*.42;c.stroke();
+    c.globalAlpha=.5;c.lineWidth=Math.max(1,ring*.11);c.stroke();c.globalAlpha=1;
+    c.lineWidth=Math.max(1,ring*.16);c.strokeStyle=lit(c,w,h,[[0,'rgba(255,255,255,.95)'],[.3,'rgba(255,255,255,.25)'],[.5,'rgba(255,255,255,0)'],[.75,'rgba(255,255,255,.2)'],[1,'rgba(255,255,255,.7)']]);c.stroke();
+    c.restore();
+    // groove, then the lip that holds the face: its inner slope catches the light on the far side
+    c.lineWidth=Math.max(1,ring*.08);path(ring*.78);c.strokeStyle='rgba(8,10,12,.6)';c.stroke();
+    c.lineWidth=ring*.2;path(ring*.9);c.strokeStyle=S.ring(160);c.stroke();
+    c.lineWidth=Math.max(1,ring*.09);path(ring*.9);c.strokeStyle=lit(c,w,h,[[0,'rgba(8,10,12,.3)'],[.4,'rgba(255,255,255,0)'],[.6,'rgba(255,255,255,.5)'],[1,'rgba(255,255,255,.95)']]);c.stroke();
+    c.restore();
     // face: matte enamel, barely lighter than the deck
     path(ring);
     const fg=c.createLinearGradient(0,-h/2,0,h/2);
