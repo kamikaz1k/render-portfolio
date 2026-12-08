@@ -296,8 +296,9 @@ function buildSprites(){
     const fc=k.kind==='back'?S.back:S.face;fg.addColorStop(0,fc[0]);fg.addColorStop(1,fc[1]);
     c.fillStyle=fg;c.fill();
     c.save();path(ring);c.clip();
-    // the ring's own shadow on the face
-    c.save();c.shadowColor=k.kind==='back'?S.backShade:S.shade;c.shadowBlur=.075*U;c.shadowOffsetX=.012*U;c.shadowOffsetY=.034*U;
+    // the lip stands a little above the face, so under a light from above-left it shades only the near edge of the
+    // face: a thin soft crescent inside the top-left of the ring, and nothing along the bottom
+    c.save();c.shadowColor=k.kind==='back'?S.backShade:S.shade;c.shadowBlur=.03*U;c.shadowOffsetX=.37*.034*U;c.shadowOffsetY=.93*.034*U;
     c.lineWidth=.06*U;c.strokeStyle='#000';path(ring-.03*U);c.stroke();c.restore();
     icon(c,k);
     c.restore();
