@@ -55,6 +55,9 @@ main[data-scheme="noir"]{--accent:#b98a2e;--paper:#f4efe1;--paper-edge:#d6cdb4}
 main[data-scheme="steam"]{--accent:#b0603a;--paper:#eadcbc;--paper-edge:#c9b88f;--ink:#33241a}
 main[data-scheme="signal"]{--accent:#cf3327}
 .finishes{display:flex;flex-wrap:wrap;gap:8px}
+#keys::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;border:1.5px solid currentColor;opacity:.45;vertical-align:1px;box-sizing:border-box}
+#keys[data-state="live"]::before{background:var(--accent);border-color:var(--accent);opacity:1}
+#keys[data-state="wait"]{border-style:dashed}
 .finishes button{display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 8px}
 .finishes button[aria-pressed="true"]{border-color:var(--fg);box-shadow:inset 0 0 0 1px var(--fg)}
 .finishes i{width:16px;height:16px;border-radius:50%;border:1px solid var(--line);background:linear-gradient(135deg,var(--a) 50%,var(--b) 50%)}
@@ -78,6 +81,7 @@ main[data-scheme="signal"]{--accent:#cf3327}
       <output id="wpmOut" for="wpm">120 wpm</output>
     </label>
     <button id="sound" type="button" aria-pressed="true">Sound on</button>
+    <button id="keys" type="button" aria-pressed="true" data-state="wait">Click to use your keyboard</button>
   </div>
 
   <div class="finishes" id="finishes" role="group" aria-label="Finish"></div>
@@ -460,7 +464,15 @@ cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 cv.addEventListener('contextmenu',e=>e.preventDefault());
 
 const down={};
+const keysBtn=$('#keys');let keysOn=true,wasWait=false,focusAt=-1e9;
+const dropKeys=()=>{for(const c in down){release(down[c]);delete down[c];}shiftHeld=false;};
+const keysUI=()=>{const st=!keysOn?'off':document.hasFocus()?'live':'wait';keysBtn.dataset.state=st;
+  keysBtn.textContent=st==='off'?'Keyboard off':st==='live'?'Keyboard on':'Click to use your keyboard';keysBtn.setAttribute('aria-pressed',keysOn);};
+keysBtn.addEventListener('pointerdown',()=>{wasWait=keysBtn.dataset.state==='wait'||performance.now()-focusAt<400;});
+keysBtn.addEventListener('click',()=>{if(wasWait)wasWait=false;else{keysOn=!keysOn;if(!keysOn)dropKeys();}unlock();keysBtn.blur();keysUI();});
+window.addEventListener('focus',()=>{focusAt=performance.now();keysUI();});window.addEventListener('blur',keysUI);keysUI();
 window.addEventListener('keydown',e=>{
+  if(!keysOn)return;
   if(e.metaKey||e.ctrlKey||e.altKey)return;
   const tag=e.target&&e.target.tagName;
   if(tag==='BUTTON'&&(e.key===' '||e.key==='Enter'))return;
@@ -478,7 +490,7 @@ window.addEventListener('keydown',e=>{
   press(k);act(k,ch);down[e.code]=k;
 });
 window.addEventListener('keyup',e=>{const k=down[e.code];if(!k)return;delete down[e.code];if(k.kind==='shift')shiftHeld=false;release(k);});
-window.addEventListener('blur',()=>{for(const c in down){release(down[c]);delete down[c];}shiftHeld=false;});
+window.addEventListener('blur',dropKeys);
 
 /* ---------- the typist ---------- */
 const LINES=['Sphinx of black quartz, judge my vow.','Pack my box with five dozen liquor jugs.','How vexingly quick daft zebras jump.','The five boxing wizards jump quickly.','Jackdaws love my big sphinx of quartz.'];
