@@ -107,7 +107,8 @@ const ZF=.26, ZA=.08, TH=.13, RO=.17;  // lever top at the lip, drop from cap to
 const SX=.42, SY=.5;         // lever shadow throw per unit height  // lever length beyond the fulcrum, inside the slot
 const SLOT_W=.165, SLOT_L=.55, SLOT_LB=.3, LWU=.125;
 const PIV_T=1.25, PIV_B=6.4;// slot lips: the deck edge is the fulcrum
-const OX=.16, OY=.5;         // shadow throw per unit height (soft light from above, a little left)
+const OX=.36, OY=.92;        // key shadow throw per unit height: the caps stand well clear of the deck under a light from above-left,
+                             // so each shadow lands below and a little right of its key instead of ringing it
 const ROWY=[2.02,3.19,4.36,5.53];
 
 const K=[], byId={};
@@ -291,7 +292,7 @@ function buildSprites(){
     const key=k.hw.toFixed(2);
     if(!shadowSprites[key]||shadowSprites[key].u!==U){
       const m=.5*U, sh=mk(w+2*m,h+2*m), sc=sh.getContext('2d');
-      sc.shadowColor='rgba(20,22,28,1)';sc.shadowBlur=.17*U;sc.shadowOffsetX=30000;sc.translate(-30000,0);
+      sc.shadowColor='rgba(20,22,28,1)';sc.shadowBlur=.21*U;sc.shadowOffsetX=30000;sc.translate(-30000,0);
       rr(sc,m+.03*U,m+.03*U,w-.06*U,h-.06*U,h/2);sc.fillStyle='#000';sc.fill();
       sh.u=U;shadowSprites[key]=sh;
     }
@@ -342,10 +343,10 @@ function frame(){
   c.strokeStyle=S.bar(203);c.lineWidth=ew;c.stroke();
   c.drawImage(layerB,0,0);
 
-  // key shadows fall on the deck and on the levers beneath: a tight contact shadow and a long soft one
-  for(const k of K){const q=P(k.x,k.cy,k.z),s=k.sh,zz=k.z*U;
-    c.globalAlpha=.36;c.drawImage(s,q[0]-s.width/2+OX*zz,q[1]-s.height/2+OY*zz);
-    c.globalAlpha=.30;c.drawImage(s,q[0]-s.width/2+OX*zz*.3,q[1]-s.height/2+OY*zz*.3);}
+  // key shadows fall on the deck and on the levers beneath: one soft shadow, thrown clear of the cap. There is no
+  // contact shadow, because nothing touches; the shadow slides in under the cap as the key goes down
+  c.globalAlpha=.46;
+  for(const k of K){const q=P(k.x,k.cy,k.z),s=k.sh,zz=k.z*U;c.drawImage(s,q[0]-s.width/2+OX*zz,q[1]-s.height/2+OY*zz);}
   c.globalAlpha=1;
 
   for(const k of K){const q=P(k.x,k.cy,k.z),s=k.spr,sc=1-.04*k.p,w=s.width*sc,h=s.height*sc;
