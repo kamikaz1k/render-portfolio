@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cloud Lab, taken apart</title>
+<meta name="claude:search" content="Study notes that break down how the open-source Cloud Lab WebGL 2 renderer draws volumetric clouds. It walks through the frame in order: ellipsoid scaffold, tileable noise, erosion bake, light cache, camera ray march, scattering, motion and the lens pass, with the texture sizes and constants used. A technique reference or shader teardown, laid out as a single readable page with a pipeline diagram and tables.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400&display=swap">
+<style>
+/* Layout: one reading column. Masthead, a five-step pipeline strip, then one numbered section per stage in frame order, closing with what to reuse. */
+:root {
+  --bg: #eef0f2; --surface: #ffffff; --ink: #16191d; --muted: #5d6670;
+  --line: rgba(22, 25, 29, 0.12); --accent: #2f6fd6; --sun: #9a5b00;
+  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, sans-serif;
+  --data: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0f1215; --surface: #171b20; --ink: #e9edf1; --muted: #98a2ad; --line: rgba(233, 237, 241, 0.12); --accent: #7fb0ff; --sun: #ffc46b; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #0f1215; --surface: #171b20; --ink: #e9edf1; --muted: #98a2ad; --line: rgba(233, 237, 241, 0.12); --accent: #7fb0ff; --sun: #ffc46b; color-scheme: dark; }
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 16px; line-height: 1.6; }
+.wrap { max-width: 760px; margin: 0 auto; padding-block: 40px 72px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 36px; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.back { font-family: var(--data); font-size: 13px; text-decoration: none; }
+header { display: flex; flex-direction: column; gap: 12px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(32px, 7vw, 52px); line-height: 1.04; letter-spacing: -0.02em; margin: 0; text-wrap: balance; }
+.lede { margin: 0; font-size: 18px; color: var(--muted); max-width: 62ch; }
+.src { margin: 0; font-family: var(--data); font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.pipe { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; counter-reset: p; }
+.pipe li { counter-increment: p; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pipe li::before { content: counter(p, decimal-leading-zero); font-family: var(--data); font-size: 12px; color: var(--accent); }
+.pipe b { font-family: var(--display); font-weight: 500; font-size: 17px; }
+.pipe span { font-size: 13px; color: var(--muted); }
+.pipe code { font-size: 12px; }
+main { display: flex; flex-direction: column; gap: 36px; }
+section { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--line); padding-top: 18px; }
+h2 { font-family: var(--display); font-weight: 700; font-size: 26px; line-height: 1.15; letter-spacing: -0.015em; margin: 0; text-wrap: balance; display: flex; gap: 12px; align-items: baseline; }
+h2 .n { font-family: var(--data); font-weight: 400; font-size: 13px; color: var(--accent); flex: none; }
+p, ul { margin: 0; max-width: 66ch; }
+ul { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+code { font-family: var(--data); font-size: 0.86em; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+.eq { font-family: var(--data); font-size: 13.5px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--sun); border-radius: 0; padding: 10px 14px; overflow-x: auto; white-space: nowrap; }
+.why { color: var(--muted); font-size: 15px; }
+.why b { color: var(--ink); font-weight: 500; }
+.tw { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 520px; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); }
+th { font-family: var(--data); font-weight: 400; font-size: 12px; color: var(--muted); }
+td.d { font-family: var(--data); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+footer { border-top: 1px solid var(--line); padding-top: 18px; color: var(--muted); font-size: 13.5px; display: flex; flex-direction: column; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="../../index.html#clouds">← Render Portfolio / Clouds</a>
+
+  <header>
+    <h1>Cloud Lab, taken apart</h1>
+    <p class="lede">Lovis Odin's Cloud Lab draws a cumulus you can fly through, slice open and relight in real time, in WebGL 2 with no dependencies. These notes follow one frame from seed to pixel and record the technique at each stage.</p>
+    <p class="src">
+      <a href="https://github.com/lovisdotio/cloud-lab">Source on GitHub</a>
+      <a href="https://cloud-lab-lovis.vercel.app/">Live demo</a>
+      <span>read at commit f248776, 12 Dec 2026</span>
+    </p>
+  </header>
+
+  <ol class="pipe" aria-label="The frame in five stages">
+    <li><b>Scaffold</b><span>Seeded ellipsoids, smooth-unioned into a distance field</span><code>112×80×112</code></li>
+    <li><b>Erosion</b><span>Warped noise carves the field into a density volume</span><code>160×112×160</code></li>
+    <li><b>Light cache</b><span>Sun depth, sky openness and lit mass per cell</span><code>96×72×96</code></li>
+    <li><b>Ray march</b><span>Each pixel integrates density and light front to back</span><code>≤1,024 steps</code></li>
+    <li><b>Finish</b><span>Shafts, temporal blend, film curve, bloom, grain</span><code>2D</code></li>
+  </ol>
+
+  <main>
+  <section>
+    <h2><span class="n">01</span>The shape starts as a pile of ellipsoids</h2>
+    <p>Nothing about the silhouette comes from noise. A seeded generator on the CPU places ellipsoids, called puffs, following a recipe per cloud family. The cumulus recipe lays down one wide flat shelf, 23 low cells along it, 11 authored towers of different heights that each sprout 8 to 19 smaller lobes on their surface, and 26 small wisps around the rim. The seed only jitters positions and sizes, so every seed is a different cloud of the same species.</p>
+    <p>Each puff is written into a coarse 8-bit volume as a signed distance: 0.5 is the surface, brighter is deeper inside. Puffs merge with a smooth maximum, so two lobes that touch grow a soft fillet between them instead of a crease. Small lobes get a narrower blend so they stay crisp.</p>
+    <p class="why"><b>Why it works:</b> art direction lives in a list of about 225 ellipsoids that is cheap to edit and fully deterministic. Noise is kept for what it is good at, which is edges.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">02</span>One small noise tile does all the texturing</h2>
+    <p>A single 96³ RGBA texture, generated by a short script and shipped as a 3.5 MB file, feeds every noise lookup in the renderer. It tiles seamlessly in all three axes.</p>
+    <ul>
+      <li><b>Red</b> holds smooth value noise, four octaves at 4, 8, 16 and 32 cells per tile, weighted 0.58, 0.25, 0.12, 0.05. This gives the large soft swells.</li>
+      <li><b>Green, blue, alpha</b> hold inverted Worley noise at 5, 11 and 23 cells. Inverted Worley is bright at cell centres and dark along the borders, which reads as packed round billows.</li>
+    </ul>
+    <p>The shader mixes the three Worley channels 0.64, 0.265, 0.095 and subtracts a bias to get one signed billow term. Sampling the same tile at several world scales gives every other frequency the cloud needs.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">03</span>Erosion is added to the distance, after warping the lookup</h2>
+    <p>A GPU pass turns the scaffold into the working density volume. For each voxel it reads the noise tile at four rising frequencies, and each read is offset by the result of the one before. That chained domain warp is what makes the detail curl instead of looking like stacked static.</p>
+    <p>The scaffold is then sampled at a position displaced by the two coarsest noise reads, so whole lobes bulge and lean. The noise terms are added to the distance value, coarse ones at fixed strength and the two finest scaled by the erosion control.</p>
+    <div class="eq">d = scaffold(p + warp) + swells + billows + erosion × (fine billows)</div>
+    <p>Two further cuts are specific to cumulus. Tube-shaped channels are subtracted through the body to stand in for dry air drawn in between rising columns, which lets sunlight reach deep inside. A noisy horizontal plane clips the underside to give the flat base at the condensation level.</p>
+    <p>The result is stored in two 8-bit channels: the eroded signed distance, and a density made by a smoothstep across the surface (from just outside to about 0.18 inside). The bake writes four depth slices per draw call using four render targets.</p>
+    <p class="why"><b>Why it works:</b> adding noise to a distance moves the surface in and out, so edges fray into wisps while the core stays solid. Multiplying a density by noise would punch holes everywhere.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">04</span>Light is precomputed into a second, smaller volume</h2>
+    <p>Marching toward the sun from every camera sample is the expensive part of cloud rendering. Cloud Lab does it once per lighting change into a 96×72×96 cache, then reads it with a single filtered lookup. Each cell stores four things:</p>
+    <div class="tw"><table>
+      <thead><tr><th>Channel</th><th>Holds</th><th>How it is measured</th></tr></thead>
+      <tbody>
+        <tr><td class="d">R</td><td>Sun optical depth</td><td>15 steps toward the sun, each 1.3× longer than the last and read from a blurrier mip, so the probe widens into a cone. Stored as 1 / (1 + 0.24 τ) to fit 8 bits.</td></tr>
+        <tr><td class="d">G</td><td>Open sky above</td><td>Four density reads straight up at growing heights and mips, turned into an ambient occlusion term.</td></tr>
+        <tr><td class="d">B</td><td>Lit mass</td><td>Local density times how much sun reaches it. Its mip chain is a blurred map of where bright cloud is.</td></tr>
+        <tr><td class="d">A</td><td>Open space below and beside</td><td>Four reads downward and toward the sun's side, so undersides keep some modelling under a thick deck.</td></tr>
+      </tbody>
+    </table></div>
+    <p>The cache is filled in clear air too, which is what later makes light shafts possible.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">05</span>The camera ray uses fixed steps and never skips</h2>
+    <p>Each pixel's ray is clipped to the volume's box and stepped front to back. The base step is 23, 45 or 62 metres depending on quality, shorter near the camera and growing slowly with distance, for up to 1,024 steps. Each sample adds its light weighted by how much it blocks, and the remaining transmittance drops by the same amount:</p>
+    <div class="eq">w = T × (1 − exp(−density × extinction × step)) &nbsp; colour += w × light &nbsp; T −= w</div>
+    <p>The march stops once transmittance falls under 0.4 percent. Three details matter here:</p>
+    <ul>
+      <li><b>No distance-based skipping.</b> The stored field has been warped and eroded, so it no longer bounds the distance to the nearest cloud. A long skip could jump a thin backlit wisp. In clear air the loop keeps its normal step and only skips the shading work.</li>
+      <li><b>Detail added at render time.</b> Within a band around the surface, two or three more octaves of scrolling noise are added to the distance before it becomes density. Fine structure costs nothing in texture memory and can animate.</li>
+      <li><b>Jittered start.</b> Every pixel offsets its samples by a noise value that shifts each frame by the golden ratio. Banding turns into grain, and the grain averages out over frames.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2><span class="n">06</span>Scattering is three cheap approximations stacked</h2>
+    <p>At each sample the shader works out how much light arrives and how much heads toward the eye.</p>
+    <ul>
+      <li><b>Direct beam.</b> Optical depth to the sun is the sample's own density, two short-range reads about 35 and 130 metres out, and the cached depth beyond that. The beam is the phase function times exp(−τ). The near reads use the fine erosion, so small bumps shadow themselves.</li>
+      <li><b>Phase function.</b> A constant plus three Henyey-Greenstein lobes: a broad forward lobe (g 0.64), a tight forward spike (g 0.89) for the silver lining, and a weak backward lobe (g −0.28).</li>
+      <li><b>Multiple scattering.</b> Three more exp(−τ) terms with the optical depth scaled down to 0.32, 0.094 and 0.034. Light that has bounced many times behaves as if the cloud were thinner, so these terms keep the core from going black.</li>
+      <li><b>Neighbour light.</b> The lit-mass channel is read at two blurry mip levels and added as light arriving from nearby bright lobes.</li>
+      <li><b>Fill.</b> Sky colour scaled by the open-sky term and height, plus a ground bounce colour weighted toward the base.</li>
+    </ul>
+    <p class="why"><b>Why it works:</b> a real cloud scatters light hundreds of times. Octaves of weakened extinction and a blurred light map get the same soft interior glow for a handful of texture reads.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">07</span>Motion is a moving coordinate, with no fluid solver</h2>
+    <p>Before any lookup, the sample position is passed through a warp that changes with time. The cloud's data never changes; the place each sample reads from does. The warp combines a horizontal shear that grows with the square of height, a slow rotation, a vertical lift that pulses like a thermal, and a displacement from low-frequency noise. It fades to zero at the walls of the volume so nothing slides out of the box.</p>
+    <p>The density volume and the light cache are read through the same warp, so the lighting travels with the shape. The render-time detail noise scrolls at three different speeds on top, which gives edges that peel and re-form.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">08</span>Air, shafts and the lens</h2>
+    <ul>
+      <li><b>Haze.</b> The march records a transmittance-weighted mean depth. Fog is applied from that single distance.</li>
+      <li><b>Volumetric shafts.</b> A second short loop of 13 to 28 samples walks the view ray through open air and reads sun visibility from the light cache. Shadowed stretches darken the air and lit stretches brighten it.</li>
+      <li><b>Temporal accumulation.</b> Each frame is blended with the previous one, keeping up to 88 percent of history, with a sub-pixel camera jitter. Moving the camera clears the history. A still integrates eight jittered passes.</li>
+      <li><b>Lens pass.</b> A filmic curve with a 0.48 gamma, a vignette, bloom built from two mip levels of the image, and screen-space rays cast from the sun through the saved transmittance in the alpha channel. Grain and a half-step dither finish it.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2><span class="n">09</span>Debug views are part of the design</h2>
+    <p>The slice and sun controls in the demo are the renderer's own diagnostic passes. Each one shows a stage above in isolation.</p>
+    <div class="tw"><table>
+      <thead><tr><th>Pass</th><th>Shows</th><th>Stage</th></tr></thead>
+      <tbody>
+        <tr><td class="d">5</td><td>The seed ellipsoids as rings, with an assembly animation</td><td>01</td></tr>
+        <tr><td class="d">1</td><td>The smooth-unioned distance field as contour lines</td><td>01</td></tr>
+        <tr><td class="d">6</td><td>Voxels of the baked density</td><td>03</td></tr>
+        <tr><td class="d">2</td><td>A cutaway through the eroded, moving volume</td><td>03, 07</td></tr>
+        <tr><td class="d">3</td><td>Test rays along the sun direction, fading with cached depth</td><td>04</td></tr>
+        <tr><td class="d">4</td><td>Direct light only, beside the full composite</td><td>06</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2><span class="n">10</span>What to carry into our own cumulus</h2>
+    <p>These are the principles behind <a href="../../renders/cumulus/index.html">Cumulus</a>, our own render in this portfolio, written from scratch.</p>
+    <ul>
+      <li>Author the silhouette as seeded ellipsoids and smooth-union them. Keep noise for the edges.</li>
+      <li>Ship one small tileable tile with value noise and three Worley scales, and reuse it at every frequency.</li>
+      <li>Erode by adding warped noise to a signed distance, then convert to density with a smoothstep.</li>
+      <li>Bake sun depth, sky openness and lit mass into a low-resolution volume and let mips stand in for wide blurs.</li>
+      <li>Jitter the march and accumulate over frames instead of paying for more steps.</li>
+      <li>Animate the lookup coordinate. A solver is not needed for a single cloud.</li>
+      <li>Build the slice and direct-only views first. They are how the look gets tuned.</li>
+    </ul>
+  </section>
+  </main>
+
+  <footer>
+    <span>Cloud Lab is by Lovis Odin. The repository has no licence file at the commit read here, so these notes describe the methods in our own words and reuse no code or images. Ask before copying the engine into client work.</span>
+    <span>Papers the project cites: Henyey and Greenstein (1941) for the phase function; Bouthors et al. (2008) on scattering orders in clouds; Wrenninge (2015) on scaled optical depths for multiple scattering.</span>
+  </footer>
+</div>
+</body>
+</html>

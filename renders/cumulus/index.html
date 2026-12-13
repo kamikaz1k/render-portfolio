@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cumulus</title>
+<meta name="claude:search" content="A real-time volumetric cloud render in WebGL 2. Orbit a cumulus, a towering cloud or a drifting field of fair-weather clouds, move the sun, change the light from day to moonlight, and adjust density, erosion and wind. A slice view cuts the cloud open and a direct-light view shows it without multiple scattering. A cloud simulator or sky renderer with a control panel over a full-screen canvas.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../../shared/panel.css">
+<style>
+/* Sky palette for the shared control card: cool paper by day, deep blue at night, one sun-gold accent. */
+:root {
+  --rp-bg: #8fb4d9;
+  --rp-panel: rgba(246, 250, 253, 0.78);
+  --rp-edge: rgba(30, 60, 100, 0.16);
+  --rp-ink: #16222e;
+  --rp-muted: #55677a;
+  --rp-accent: #b0660a;
+  --rp-accent-soft: rgba(214, 140, 30, 0.18);
+  --rp-track: rgba(22, 34, 46, 0.16);
+  --rp-display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --rp-body: "Inter", system-ui, -apple-system, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --rp-bg: #0b1220; --rp-panel: rgba(12, 18, 30, 0.68); --rp-edge: rgba(200, 220, 255, 0.14);
+    --rp-ink: #e9eef4; --rp-muted: #9aa8b8; --rp-accent: #ffc46b; --rp-accent-soft: rgba(255, 196, 107, 0.16);
+    --rp-track: rgba(233, 238, 244, 0.18); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --rp-bg: #0b1220; --rp-panel: rgba(12, 18, 30, 0.68); --rp-edge: rgba(200, 220, 255, 0.14);
+  --rp-ink: #e9eef4; --rp-muted: #9aa8b8; --rp-accent: #ffc46b; --rp-accent-soft: rgba(255, 196, 107, 0.16);
+  --rp-track: rgba(233, 238, 244, 0.18); color-scheme: dark;
+}
+.rp-stage { cursor: grab; }
+.rp-stage:active { cursor: grabbing; }
+.cl-stat { font-family: var(--rp-data); font-size: 12px; color: var(--rp-muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.cl-label { font-size: 12px; color: var(--rp-muted); letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: -6px; }
+</style>
+</head>
+<body>
+<div class="rp-stage" id="stage"><canvas id="view" role="img" aria-label="A volumetric cloud lit by the sun. Drag to orbit, pinch or scroll to move closer."></canvas></div>
+
+<aside class="rp-panel" aria-label="Cloud controls">
+  <div class="rp-head">
+    <a class="rp-back" href="../../index.html#clouds" aria-label="All renders">←</a>
+    <h1>Cumulus</h1>
+    <button class="rp-icon" id="more" aria-expanded="true">Less</button>
+  </div>
+  <div class="cl-stat" id="stat" aria-live="off">Building the cloud</div>
+  <div class="rp-seg" role="group" aria-label="Cloud form" id="forms">
+    <button type="button" data-k="cumulus">Cumulus</button><button type="button" data-k="tower">Towering</button><button type="button" data-k="field">Field</button>
+  </div>
+  <div class="rp-advanced" id="advanced">
+    <div class="rp-seg" role="group" aria-label="Light" id="lights">
+      <button type="button" data-k="day">Day</button><button type="button" data-k="gold">Gold</button><button type="button" data-k="dusk">Dusk</button><button type="button" data-k="moon">Moon</button>
+    </div>
+    <div class="rp-field"><label for="bearing">Sun bearing</label><output id="bearingO" for="bearing"></output><input type="range" id="bearing" min="-180" max="180" step="1"></div>
+    <div class="rp-field"><label for="elev">Sun height</label><output id="elevO" for="elev"></output><input type="range" id="elev" min="1" max="85" step="1"></div>
+    <div class="rp-field"><label for="density">Density</label><output id="densityO" for="density"></output><input type="range" id="density" min="0.3" max="2" step="0.05" value="1"></div>
+    <div class="rp-field"><label for="erosion">Erosion</label><output id="erosionO" for="erosion"></output><input type="range" id="erosion" min="0" max="1.6" step="0.05" value="1"></div>
+    <div class="rp-field"><label for="wind">Wind</label><output id="windO" for="wind"></output><input type="range" id="wind" min="0" max="3" step="0.1" value="1"></div>
+    <div class="cl-label" id="viewL">View</div>
+    <div class="rp-seg" role="group" aria-labelledby="viewL" id="views">
+      <button type="button" data-k="0">Lit</button><button type="button" data-k="1">Direct only</button><button type="button" data-k="2">Slice</button>
+    </div>
+    <div class="rp-row">
+      <button type="button" id="seed" title="Key N">New cloud</button>
+      <button type="button" id="pause" aria-pressed="false" title="Space">Pause</button>
+    </div>
+    <p class="rp-hint">Drag to orbit. Scroll or pinch to move closer, right into the cloud. Slice cuts it open at the middle.</p>
+  </div>
+</aside>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const canvas = $('view');
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+if (!gl) {
+  document.body.insertAdjacentHTML('beforeend', '<p class="rp-error">This render needs WebGL 2. Try a recent Chrome, Safari or Firefox.</p>');
+  return;
+}
+
+/* ------------------------------------------------------------------ */
+/* World: kilometres, Y up. One box holds the cloud volume.            */
+/* ------------------------------------------------------------------ */
+const SPAN = [10, 6.4, 10], ORIGIN = [0, 3.2, 0], BASE = 0.55;
+const NARROW = Math.min(window.innerWidth, window.innerHeight) < 600;
+const DIM_FORM = [96, 62, 96];                      // scaffold distance field
+const DIM_FIELD = NARROW ? [112, 72, 112] : [144, 92, 144];   // eroded distance + density
+const DIM_LIGHT = NARROW ? [56, 36, 56] : [72, 46, 72];       // sun depth, sky openness, lit mass
+const NOISE = 64, MAX_LOBES = 448;
+const PIXELS = NARROW ? 190e3 : 440e3;              // ray-march budget per frame
+
+const LIGHTS = {
+  day:  { bearing: 78, elev: 40, sun: [1.42, 1.33, 1.2], zenith: [0.045, 0.17, 0.56], horizon: [0.50, 0.68, 0.90], ground: [0.20, 0.29, 0.40], amb: [0.30, 0.42, 0.66], bounce: [0.15, 0.16, 0.17], exposure: 0.9, haze: 1.0, halo: 1.0 },
+  gold: { bearing: 62, elev: 9, sun: [2.0, 1.05, 0.44], zenith: [0.08, 0.16, 0.42], horizon: [0.92, 0.58, 0.32], ground: [0.26, 0.20, 0.22], amb: [0.24, 0.27, 0.44], bounce: [0.18, 0.12, 0.09], exposure: 0.95, haze: 1.1, halo: 1.0 },
+  dusk: { bearing: 18, elev: 3, sun: [2.6, 0.82, 0.36], zenith: [0.06, 0.08, 0.24], horizon: [0.86, 0.38, 0.30], ground: [0.16, 0.12, 0.17], amb: [0.15, 0.15, 0.30], bounce: [0.10, 0.06, 0.07], exposure: 1.05, haze: 1.25, halo: 1.1 },
+  moon: { bearing: 120, elev: 38, sun: [0.50, 0.60, 0.86], zenith: [0.005, 0.01, 0.034], horizon: [0.028, 0.045, 0.095], ground: [0.01, 0.016, 0.03], amb: [0.04, 0.055, 0.11], bounce: [0.015, 0.02, 0.035], exposure: 1.35, haze: 0.9, halo: 0.6 },
+};
+const FORMS = {
+  cumulus: { tile: 0, cam: { yaw: 0.35, pitch: -0.09, dist: 10.8, focus: [0, 2.3, 0] } },
+  tower:   { tile: 0, cam: { yaw: -0.3, pitch: -0.1, dist: 13.5, focus: [0, 3.0, 0] } },
+  field:   { tile: 1, cam: { yaw: 0.5, pitch: 0.09, dist: 8.5, focus: [0, 1.5, 0] } },
+};
+
+const S = {
+  form: 'cumulus', light: 'day', seed: 18, view: 0,
+  bearing: 78, elev: 40, density: 1, erosion: 1, wind: 1,
+  yaw: 0.35, pitch: -0.09, dist: 10.8, focus: [0, 2.3, 0],
+  paused: false, time: 0,
+};
+
+/* ------------------------------------------------------------------ */
+/* Shaders                                                             */
+/* ------------------------------------------------------------------ */
+const VS = `#version 300 es
+void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); gl_Position=vec4(p*2.-1.,0.,1.); }`;
+
+const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler3D; precision highp sampler2D;
+`;
+
+// One tileable tile. R: smooth value noise, four octaves. GBA: inverted Worley at three scales.
+const FS_NOISE = HEAD + `
+uniform float uZ; uniform float uN; out vec4 o;
+vec3 rnd(ivec3 c,int period,uint salt){
+  c=((c%period)+period)%period;
+  uvec3 v=uvec3(c)+salt;
+  v=v*1664525u+1013904223u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+  v^=v>>16u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+  return vec3(v>>8u)/16777215.;
+}
+float value(vec3 p,int n,uint salt){
+  p*=float(n); vec3 i=floor(p),f=p-i; f=f*f*(3.-2.*f); ivec3 c=ivec3(i);
+  float a=mix(rnd(c,n,salt).x,rnd(c+ivec3(1,0,0),n,salt).x,f.x);
+  float b=mix(rnd(c+ivec3(0,1,0),n,salt).x,rnd(c+ivec3(1,1,0),n,salt).x,f.x);
+  float e=mix(rnd(c+ivec3(0,0,1),n,salt).x,rnd(c+ivec3(1,0,1),n,salt).x,f.x);
+  float g=mix(rnd(c+ivec3(0,1,1),n,salt).x,rnd(c+ivec3(1,1,1),n,salt).x,f.x);
+  return mix(mix(a,b,f.y),mix(e,g,f.y),f.z);
+}
+float worley(vec3 p,int n,uint salt){
+  p*=float(n); ivec3 c=ivec3(floor(p)); float m=1.;
+  for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+    ivec3 q=c+ivec3(x,y,z); vec3 d=vec3(q)+rnd(q,n,salt)-p; m=min(m,dot(d,d));
+  }
+  return 1.-sqrt(m);
+}
+void main(){
+  vec3 p=vec3(gl_FragCoord.xy,uZ+.5)/uN;
+  float v=.56*value(p,4,11u)+.25*value(p,8,23u)+.13*value(p,16,37u)+.06*value(p,32,51u);
+  o=vec4(v,worley(p,6,101u),worley(p,12,211u),worley(p,24,307u));
+}`;
+
+// Stage 1. Seeded ellipsoids, merged with a smooth maximum into a coarse signed distance.
+const FS_FORM = HEAD + `
+uniform sampler2D uLobes; uniform int uCount; uniform vec3 uDim,uSpan,uOrigin; uniform float uZ; uniform float uTile;
+out vec4 o;
+void main(){
+  vec3 p=(vec3(gl_FragCoord.xy,uZ+.5)/uDim-.5)*uSpan+uOrigin;
+  float d=-1.;
+  for(int i=0;i<uCount;i++){
+    vec4 a=texelFetch(uLobes,ivec2(i,0),0), b=texelFetch(uLobes,ivec2(i,1),0);
+    vec3 e=p-a.xyz;
+    if(uTile>.5) e.xz-=uSpan.xz*floor(e.xz/uSpan.xz+.5);
+    float k0=length(e/b.xyz), v;
+    if(k0<1.) v=(1.-k0)*min(b.x,min(b.y,b.z));
+    else v=k0*(1.-k0)/max(length(e/(b.xyz*b.xyz)),1e-4);
+    float h=max(a.w-abs(d-v),0.);
+    d=max(d,v)+.25*h*h/a.w;
+  }
+  o=vec4(clamp(d/1.2+.5,0.,1.));
+}`;
+
+const COMMON = `
+uniform sampler3D uNoise,uForm,uField,uLight;
+uniform vec3 uSpan,uOrigin,uSeedOff;
+uniform float uSigma,uErosion,uBase,uTile,uRough;
+vec4 N(vec3 p){return textureLod(uNoise,p,0.);}
+vec3 toUV(vec3 p){return (p-uOrigin)/uSpan+.5;}
+float cell(vec4 n){return dot(n.gba,vec3(.6,.28,.12))-.56;}
+float mask(float d){return smoothstep(-.01,.13,d);}
+`;
+
+// Stage 2. Warp the lookup, then add noise to the distance so edges fray and the core stays solid.
+const FS_FIELD = HEAD + COMMON + `
+uniform vec3 uDim; uniform float uZ; out vec4 o;
+float macro(vec3 p){return (textureLod(uForm,toUV(p),0.).r-.5)*1.2;}
+void main(){
+  vec3 uv=vec3(gl_FragCoord.xy,uZ+.5)/uDim, p=(uv-.5)*uSpan+uOrigin, s=p+uSeedOff;
+  vec4 m=N(s*.1);
+  vec4 a=N(s*.2+.11*(m.gbr-.5));
+  vec4 b=N(s*.5+.07*(a.brg-.5));
+  vec3 q=p+uRough*(.52*(a.rgb-vec3(.5,.56,.56))+.3*(m.gbr-vec3(.56,.56,.5)));
+  float d=macro(q);
+  d+=uRough*(.24*(m.r-.5)+.30*cell(a));
+  d+=uErosion*uRough*(.31*cell(b)+.13*(b.r-.5))-.01;
+  d=min(d,(p.y-uBase)*.9+.10*(m.g-.56)+.07*cell(b));
+  vec3 e=abs(uv-.5);
+  float wall=uTile>.5?e.y:max(e.x,max(e.y,e.z));
+  d=mix(d,-.6,smoothstep(.45,.495,wall));
+  o=vec4(clamp(d/1.2+.5,0.,1.),mask(d),0.,1.);
+}`;
+
+// Stage 3. What the sun and sky can reach, stored once per lighting change.
+const FS_LIGHT = HEAD + COMMON + `
+uniform vec3 uDim,uSunDir; uniform float uZ; out vec4 o;
+float dens(vec3 uv,float lod){return textureLod(uField,uv,lod).g;}
+void main(){
+  vec3 uv=vec3(gl_FragCoord.xy,uZ+.5)/uDim, dir=uSunDir/uSpan, u=uv;
+  float tau=0., s=.07;
+  for(int i=0;i<16;i++){
+    tau+=s*dens(u+dir*(s*.5),max(0.,float(i)*.3-.6));
+    if(tau*uSigma>60.)break;
+    u+=dir*s; s*=1.3;
+  }
+  tau*=uSigma;
+  vec3 up=vec3(0.,1./uSpan.y,0.);
+  float cover=.3*dens(uv+up*.12,1.)+.3*dens(uv+up*.35,2.)+.24*dens(uv+up*.8,3.)+.16*dens(uv+up*1.6,4.);
+  float mass=dens(uv,1.)*(.65*exp(-.22*tau)+.35*exp(-.05*tau));
+  float lower=.5*dens(uv-up*.15,1.)+.5*dens(uv-up*.4,2.);
+  o=vec4(1./(1.+.25*tau),exp(-3.5*cover),mass,exp(-4.*lower));
+}`;
+
+// Stage 4. The camera ray: jittered steps, Beer-Lambert, light from the cache.
+const FS_MARCH = HEAD + COMMON + `
+uniform vec2 uRes,uSub; uniform vec3 uEye; uniform mat3 uCam; uniform float uTan;
+uniform vec3 uSunDir,uSunCol,uZenith,uHorizon,uGround,uAmb,uBounce,uFocus;
+uniform float uTime,uWind,uHaze,uHalo,uExposure,uSeq,uBlend;
+uniform int uView; uniform sampler2D uHistory;
+out vec4 o;
+
+vec3 skyColor(vec3 rd,float mu,out vec3 air){
+  float y=rd.y;
+  vec3 c=mix(uHorizon,uZenith,1.-exp(-3.4*max(y,0.)));
+  c=mix(c,uGround,(1.-exp(-9.*max(-y,0.)))*.9);
+  float a=max(0.,1.-mu);
+  c+=uSunCol*uHalo*(.035*exp(-5.*a)+.11*exp(-34.*a));
+  air=c;
+  c+=uSunCol*uHalo*(.5*exp(-420.*a)+2.4*exp(-5200.*a));
+  c+=uSunCol*26.*smoothstep(.99990,.99996,mu);
+  return c;
+}
+// Motion is a moving lookup coordinate. The baked volume never changes.
+vec3 warp(vec3 p){
+  float h=clamp(p.y/5.,0.,1.), t=uTime*uWind;
+  vec3 q=p;
+  if(uTile>.5){ q.x-=t*.055; q.z-=t*.016; }
+  else q.x-=.55*sin(t*.017)*h*h;
+  q.x+=.13*sin(.9*p.y+t*.041)*h;
+  q.y-=.15*sin(.7*p.x+.5*p.z+t*.047)*h+.07*sin(t*.031+1.3*p.z)*h;
+  q.z+=.11*sin(.8*p.x-t*.037+2.)*h;
+  return q;
+}
+// Fine erosion added at render time, scrolling so edges peel and re-form.
+float detail(vec3 q,float d){
+  vec3 sc=uTime*uWind*vec3(-.0042,-.0023,.0013);
+  vec4 a=N(q*.8+sc);
+  vec4 b=N(q*2.4+.05*(a.brg-.5)+sc*1.8);
+  return d+uErosion*(.4+.6*uRough)*(.2*cell(a)+.06*(a.r-.5)+.085*cell(b));
+}
+float hg(float mu,float g){float d=1.+g*g-2.*g*mu;return (1.-g*g)/(d*sqrt(d));}
+float sunDepth(vec3 q,float k){
+  vec3 uv=toUV(q), dir=uSunDir/uSpan;
+  vec3 n=q+.04*uSunDir;
+  float d1=(textureLod(uField,toUV(n),0.).r-.5)*1.2;
+  if(abs(d1)<.3)d1=detail(n,d1);
+  float k2=textureLod(uField,uv+.14*dir,0.).g;
+  float c=textureLod(uLight,uv+.22*dir,0.).r;
+  return (.02*k+.07*mask(d1)+.13*k2)*uSigma+(1./max(.02,c)-1.)/.25;
+}
+vec3 shade(vec3 q,float k,float mu,float phase){
+  vec3 uv=toUV(q);
+  float tau=sunDepth(q,k);
+  vec4 ap=textureLod(uLight,uv,0.);
+  float h=clamp((q.y-uBase)/3.2,0.,1.);
+  float beam=phase*exp(-tau);
+  // Later scattering orders: weaker extinction, broader lobe.
+  float multi=(.40+.10*mu)*exp(-.30*tau)+.22*exp(-.09*tau)+.07*exp(-.03*tau);
+  float ind=textureLod(uLight,uv,2.).b*.22+textureLod(uLight,uv+vec3(0.,.04,0.),3.5).b*.30;
+  vec3 fill=uAmb*(.06+.5*ap.g)*(.4+.6*h)+uBounce*(.5*(1.-h))*(.3+.7*ap.a);
+  float sc=uView==1?0.:1.;
+  return uSunCol*(beam+sc*(multi+ind))+sc*fill;
+}
+vec2 hitBox(vec3 ro,vec3 rd){
+  vec3 hs=.5*uSpan; if(uTile>.5)hs.xz=vec2(30.);
+  vec3 sg=vec3(rd.x<0.?-1.:1.,rd.y<0.?-1.:1.,rd.z<0.?-1.:1.);
+  vec3 inv=sg/max(abs(rd),vec3(1e-6));
+  vec3 a=(uOrigin-hs-ro)*inv, b=(uOrigin+hs-ro)*inv;
+  vec3 lo=min(a,b), hi=max(a,b);
+  return vec2(max(0.,max(lo.x,max(lo.y,lo.z))),min(hi.x,min(hi.y,hi.z)));
+}
+vec3 film(vec3 x){
+  x*=uExposure;
+  x=x*(2.51*x+.03)/(x*(2.43*x+.59)+.14);
+  return pow(clamp(x,0.,1.),vec3(.4545));
+}
+void main(){
+  vec2 uv=(2.*(gl_FragCoord.xy+uSub)-uRes)/uRes.y;
+  vec3 rd=normalize(uCam*vec3(uv*uTan,1.));
+  float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uSeq);
+  float mu=clamp(dot(rd,uSunDir),-1.,1.);
+  vec3 air; vec3 bg=skyColor(rd,mu,air);
+  vec2 b=hitBox(uEye,rd);
+  float phase=.20+.34*hg(mu,.6)+.045*hg(mu,.88)+.12*hg(mu,-.3);
+  float T=1., first=0., t=b.x; vec3 sum=vec3(0.);
+  bool cut=false;
+  if(uView==2){
+    vec3 f=uCam[2]; float den=dot(rd,f);
+    float tp=dot(uFocus-uEye,f)/max(den,1e-4);
+    if(tp>t){
+      t=tp;
+      vec3 q=warp(uEye+rd*tp);
+      float d=(textureLod(uField,toUV(q),0.).r-.5)*1.2;
+      if(d>-.3)d=detail(q,d);
+      float k=mask(d);
+      if(k>.03){
+        float lit=exp(-.07*sunDepth(q,k));
+        float line=smoothstep(.0,.1,abs(fract(d*8.)-.5));
+        vec3 c=mix(vec3(.10,.2,.5),vec3(1.2,.86,.4),lit)*(.7+.3*line);
+        c=mix(c,vec3(1.1),smoothstep(.1,.0,d)*.8);
+        float al=smoothstep(.03,.3,k);
+        sum=c*al; T=1.-al; first=al*tp; cut=true;
+      }
+    }
+  }
+  for(int i=0;i<220;i++){
+    if(t>=b.y||T<.01)break;
+    float ds=.045*(1.+.05*t);
+    vec3 q=warp(uEye+rd*(t+jit*ds));
+    vec3 u=toUV(q);
+    if(textureLod(uField,u,3.).g<.004){ t+=ds*4.; continue; }
+    float d=(textureLod(uField,u,0.).r-.5)*1.2;
+    if(d<-.3){ t+=ds; continue; }
+    d=detail(q,d);
+    float k=mask(d);
+    if(k>.001){
+      vec3 L=shade(q,k,mu,phase);
+      float w=T*(1.-exp(-k*uSigma*ds));
+      sum+=w*L; first+=w*t; T-=w;
+    }
+    t+=ds;
+  }
+  T*=smoothstep(.01,.02,T);
+  float farT=uTile>.5?30.:max(b.y,b.x);
+  float travel=first+T*farT;
+  float fog=1.-exp(-.011*uHaze*travel);
+  if(uTile>.5)fog=1.-(1.-fog)*(1.-smoothstep(9.,27.,travel));
+  if(cut)fog=0.;
+  vec3 rad=mix(sum,air*(1.-T),fog)+T*bg;
+  vec2 e=gl_FragCoord.xy/uRes-.5;
+  vec3 col=film(rad*(1.-.42*dot(e,e)));
+  vec4 old=textureLod(uHistory,gl_FragCoord.xy/uRes,0.);
+  o=mix(vec4(col,T),old,uBlend)+vec4(vec3((jit-.5)/255.),0.);
+}`;
+
+// Stage 5. Upscale, bloom from mips, rays cast from the sun through the saved transmittance, grain.
+const FS_LENS = HEAD + `
+uniform sampler2D uImg; uniform vec2 uOut,uSunUV; uniform float uShaft,uAspect,uSeq; uniform vec3 uSunCol;
+out vec4 o;
+void main(){
+  vec2 uv=gl_FragCoord.xy/uOut;
+  vec4 c=textureLod(uImg,uv,0.);
+  vec3 bloom=textureLod(uImg,uv,3.).rgb*.6+textureLod(uImg,uv,5.).rgb*.4;
+  vec3 col=c.rgb+max(bloom-.62,0.)*.3*(1.-c.rgb);
+  float n=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uSeq);
+  if(uShaft>0.){
+    vec2 ray=uSunUV-uv; float r=length(ray*vec2(uAspect,1.));
+    float reach=min(1.,.55/max(r,.001)), acc=0.;
+    for(int i=0;i<18;i++){
+      float tt=(float(i)+n)/18.; vec2 p=uv+ray*tt*reach;
+      acc+=max(0.,textureLod(uImg,p,2.).a-textureLod(uImg,p,6.).a-.04)*(.4+tt);
+    }
+    vec3 tint=uSunCol/max(uSunCol.r,max(uSunCol.g,uSunCol.b));
+    col+=tint*uShaft*(acc/18.)*exp(-2.2*r)*(1.-col);
+  }
+  o=vec4(col+(n-.5)*.012,1.);
+}`;
+
+/* ------------------------------------------------------------------ */
+/* GL helpers                                                          */
+/* ------------------------------------------------------------------ */
+function program(fs, name) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(name + ': ' + gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(name + ': ' + gl.getProgramInfoLog(p));
+  const loc = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(p, i); loc[u.name] = { l: gl.getUniformLocation(p, u.name), t: u.type }; }
+  return { p, loc };
+}
+function use(prog, values) {
+  gl.useProgram(prog.p);
+  for (const k in values) {
+    const u = prog.loc[k]; if (!u) continue;
+    const v = values[k];
+    switch (u.t) {
+      case gl.FLOAT: gl.uniform1f(u.l, v); break;
+      case gl.INT: case gl.SAMPLER_2D: case gl.SAMPLER_3D: gl.uniform1i(u.l, v); break;
+      case gl.FLOAT_VEC2: gl.uniform2fv(u.l, v); break;
+      case gl.FLOAT_VEC3: gl.uniform3fv(u.l, v); break;
+      case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.l, false, v); break;
+    }
+  }
+}
+function tex3(unit, internal, format, dim, mips, repeat) {
+  const t = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_3D, t);
+  const levels = mips ? Math.floor(Math.log2(Math.max(...dim))) + 1 : 1;
+  gl.texStorage3D(gl.TEXTURE_3D, levels, internal, dim[0], dim[1], dim[2]);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  const w = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, w);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, w);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, w);
+  return { t, unit, dim, mips };
+}
+function setWrap(tex, tile) {
+  gl.activeTexture(gl.TEXTURE0 + tex.unit); gl.bindTexture(gl.TEXTURE_3D, tex.t);
+  const w = tile ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, w);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, w);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+const fbo = gl.createFramebuffer();
+function bake(prog, tex, values) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.viewport(0, 0, tex.dim[0], tex.dim[1]);
+  use(prog, values);
+  gl.uniform3fv(prog.loc.uDim ? prog.loc.uDim.l : null, tex.dim);
+  for (let z = 0; z < tex.dim[2]; z++) {
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex.t, 0, z);
+    gl.uniform1f(prog.loc.uZ.l, z);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+  if (tex.mips) { gl.activeTexture(gl.TEXTURE0 + tex.unit); gl.bindTexture(gl.TEXTURE_3D, tex.t); gl.generateMipmap(gl.TEXTURE_3D); }
+}
+
+let P, tNoise, tForm, tField, tLight, tLobes;
+try {
+  P = {
+    noise: program(FS_NOISE, 'noise'), form: program(FS_FORM, 'scaffold'), field: program(FS_FIELD, 'erosion'),
+    light: program(FS_LIGHT, 'light'), march: program(FS_MARCH, 'march'), lens: program(FS_LENS, 'lens'),
+  };
+} catch (err) {
+  document.body.insertAdjacentHTML('beforeend', `<p class="rp-error">The cloud shaders did not compile on this device.</p>`);
+  console.error(err);
+  return;
+}
+gl.bindVertexArray(gl.createVertexArray());
+gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+
+// Texture units: 0 noise, 1 scaffold, 2 field, 3 light, 4 history, 5 lobes.
+tNoise = tex3(0, gl.RGBA8, gl.RGBA, [NOISE, NOISE, NOISE], false, true);
+tForm = tex3(1, gl.R8, gl.RED, DIM_FORM, false, false);
+tField = tex3(2, gl.RG8, gl.RG, DIM_FIELD, true, false);
+tLight = tex3(3, gl.RGBA8, gl.RGBA, DIM_LIGHT, true, false);
+tLobes = gl.createTexture();
+gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, tLobes);
+gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, MAX_LOBES, 2);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+bake(P.noise, tNoise, { uN: NOISE });
+
+/* ------------------------------------------------------------------ */
+/* Stage 1 on the CPU: the recipe that places the ellipsoids           */
+/* ------------------------------------------------------------------ */
+function rng(seed) {
+  let n = seed >>> 0;
+  return () => { n = (n + 0x6D2B79F5) >>> 0; let v = Math.imul(n ^ (n >>> 15), 1 | n); v ^= v + Math.imul(v ^ (v >>> 7), 61 | v); return ((v ^ (v >>> 14)) >>> 0) / 4294967296; };
+}
+function buildLobes(form, seed) {
+  const R = rng(seed * 7919 + 13), J = a => (R() * 2 - 1) * a;
+  const data = new Float32Array(MAX_LOBES * 8); let n = 0;
+  const puff = (x, y, z, rx, ry, rz, k = 0.1) => {
+    if (n >= MAX_LOBES) return;
+    data.set([x, y, z, k], n * 4); data.set([rx, ry, rz, 0], (MAX_LOBES + n) * 4); n++;
+  };
+  // A rounded head with smaller lobes budding from its upper surface.
+  const head = (x, y, z, r, buds) => {
+    puff(x, y, z, r, r * (0.86 + R() * 0.3), r * (0.9 + R() * 0.2), 0.13 * Math.min(1, r));
+    for (let i = 0; i < buds; i++) {
+      const a = R() * 6.2832, v = R() * 1.3 - 0.32, u = Math.sqrt(Math.max(0, 1 - v * v));
+      const s = r * (0.24 + R() * 0.3), d = r * (0.76 + R() * 0.22);
+      puff(x + d * u * Math.cos(a), y + d * v, z + d * u * Math.sin(a), s, s * (0.8 + R() * 0.4), s * (0.85 + R() * 0.3), 0.07 * Math.min(1, r));
+    }
+  };
+  // One cumulus: a flat shelf, low cells along it, then towers of unequal age.
+  const cumulus = (cx, cz, sc, towers, peak, buds) => {
+    const y0 = BASE + 0.32 * sc, lean = J(0.16);
+    puff(cx, y0, cz, 2.9 * sc, 0.5 * sc, 1.8 * sc, 0.16 * sc);
+    const cells = Math.round(6 + 9 * sc);
+    for (let i = 0; i < cells; i++) {
+      const x = J(2.5) * sc, z = J(1.25) * sc * Math.sqrt(Math.max(0, 1 - (x / (3 * sc)) ** 2)), r = (0.42 + R() * 0.5) * sc;
+      puff(cx + x, y0 + (0.12 + R() * 0.3) * sc, cz + z, r * 1.3, r * 0.72, r, 0.12 * sc);
+    }
+    const shift = J(0.7);
+    for (let i = 0; i < towers; i++) {
+      const x = ((i + 0.5) / towers * 2 - 1) * 2.3 * sc + J(0.3) * sc, z = J(0.75) * sc;
+      const env = Math.exp(-(((x / sc - shift) / 1.5) ** 2));
+      const top = y0 + (1.2 + peak * env * (0.6 + 0.4 * R())) * sc;
+      let r = (0.7 + 0.45 * R()) * sc * (0.75 + 0.25 * env), y = y0 + 0.45 * r;
+      while (y < top) {
+        head(cx + x + lean * (y - y0) + J(0.12) * sc, y, cz + z + J(0.15) * sc, r, buds);
+        y += r * (0.95 + R() * 0.25); r *= 0.86 + R() * 0.1;
+      }
+    }
+    const rim = Math.round(10 * sc);
+    for (let i = 0; i < rim; i++) {
+      const a = R() * 6.2832, b = (0.16 + 0.34 * R()) * sc;
+      puff(cx + 3.3 * sc * Math.cos(a) + J(0.4) * sc, y0 + R() * 0.5 * sc, cz + 1.9 * sc * Math.sin(a) + J(0.3) * sc, b, 0.5 * b, 0.75 * b, 0.08 * sc);
+    }
+  };
+  if (form === 'cumulus') cumulus(0, 0, 1, 7, 3.3, 7);
+  else if (form === 'tower') {
+    const lean = J(0.14), y0 = BASE + 0.3;
+    puff(0, y0, 0, 2.3, 0.5, 1.7, 0.16);
+    for (let i = 0; i < 12; i++) { const r = 0.45 + R() * 0.5; puff(J(1.9), y0 + 0.15 + R() * 0.3, J(1.2), r * 1.3, r * 0.7, r, 0.12); }
+    let r = 1.35, y = y0 + 0.6;
+    while (y < 5.0) { head(lean * y + J(0.42), y, J(0.38), r * (0.85 + R() * 0.3), 9); y += r * (0.7 + R() * 0.3); r = Math.max(0.6, r * (0.86 + R() * 0.1)); }
+    for (let i = 0; i < 4; i++) {
+      const a = R() * 6.2832, d = 1.3 + R() * 0.8; let rr = 0.75 + R() * 0.35, yy = y0 + 0.4; const top = 1.7 + R() * 2.2;
+      while (yy < top) { head(d * Math.cos(a) + lean * yy, yy, 0.8 * d * Math.sin(a), rr, 6); yy += rr; rr *= 0.86; }
+    }
+  } else {
+    // Fair-weather field. Clouds stay clear of the box walls so the volume tiles.
+    const spots = [];
+    for (let tries = 0; spots.length < 4 && tries < 300; tries++) {
+      const sc = 0.5 + R() * 0.2, x = J(4.6 - 3.3 * sc), z = J(4.6 - 2.3 * sc);
+      if (spots.every(s => Math.abs(s[0] - x) > (s[2] + sc) * 3.1 || Math.abs(s[1] - z) > (s[2] + sc) * 2.0)) spots.push([x, z, sc]);
+    }
+    for (const [x, z, sc] of spots) cumulus(x, z, sc, 4, 3.2, 6);
+  }
+  gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, tLobes);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAX_LOBES, 2, gl.RGBA, gl.FLOAT, data);
+  return n;
+}
+
+/* ------------------------------------------------------------------ */
+/* Bakes                                                               */
+/* ------------------------------------------------------------------ */
+const sunDir = () => { const b = S.bearing * Math.PI / 180, e = S.elev * Math.PI / 180; return [Math.sin(b) * Math.cos(e), Math.sin(e), Math.cos(b) * Math.cos(e)]; };
+const sigma = () => 14 * S.density;
+const shared = () => {
+  const r = rng(S.seed + 101);
+  return { uNoise: 0, uForm: 1, uField: 2, uLight: 3, uSpan: SPAN, uOrigin: ORIGIN, uBase: BASE, uSigma: sigma(), uErosion: S.erosion, uTile: FORMS[S.form].tile, uRough: FORMS[S.form].tile ? 0.6 : 1, uSeedOff: [Math.floor(r() * 10), Math.floor(r() * 10), Math.floor(r() * 10)] };
+};
+let lobeCount = 0, dirty = { form: true, field: true, light: true }, acc = 0;
+function rebake() {
+  const tile = FORMS[S.form].tile;
+  if (dirty.form) {
+    lobeCount = buildLobes(S.form, S.seed);
+    for (const t of [tForm, tField, tLight]) setWrap(t, tile);
+    bake(P.form, tForm, { uLobes: 5, uCount: lobeCount, uSpan: SPAN, uOrigin: ORIGIN, uTile: tile });
+    dirty.field = true;
+  }
+  if (dirty.field) { bake(P.field, tField, shared()); dirty.light = true; }
+  if (dirty.light) bake(P.light, tLight, Object.assign(shared(), { uSunDir: sunDir() }));
+  dirty = { form: false, field: false, light: false };
+  acc = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame targets                                                       */
+/* ------------------------------------------------------------------ */
+let scale = 1, W = 0, H = 0, targets = [], cur = 0, fixed = false;
+function target(w, h) {
+  const t = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  const f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  return { t, f };
+}
+function resize(force) {
+  if (!fixed) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(2, Math.round(canvas.clientWidth * dpr)), ch = Math.max(2, Math.round(canvas.clientHeight * dpr));
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; force = true; }
+  }
+  if (!force) return;
+  const fit = Math.min(1, Math.sqrt(PIXELS / (canvas.width * canvas.height))) * scale;
+  const w = Math.max(16, Math.round(canvas.width * fit)), h = Math.max(16, Math.round(canvas.height * fit));
+  if (w === W && h === H) return;
+  for (const t of targets) { gl.deleteTexture(t.t); gl.deleteFramebuffer(t.f); }
+  W = w; H = h; targets = [target(W, H), target(W, H)]; acc = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame                                                               */
+/* ------------------------------------------------------------------ */
+const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+let frameNo = 0;
+function draw(maxHistory) {
+  rebake();
+  const L = LIGHTS[S.light], sd = sunDir();
+  const cp = Math.cos(S.pitch), front = [Math.sin(S.yaw) * cp, -Math.sin(S.pitch), Math.cos(S.yaw) * cp];
+  // On a tall screen the camera backs away so the cloud still fits across.
+  const aspect = W / H, back = S.dist * Math.max(1, 0.95 / aspect);
+  const eye = [S.focus[0] - front[0] * back, Math.max(0.06, S.focus[1] - front[1] * back), S.focus[2] - front[2] * back];
+  const right = norm(cross([0, 1, 0], front)), up = cross(front, right);
+  const tan = Math.tan(20 * Math.PI / 180);
+  const src = targets[cur], dst = targets[1 - cur];
+  frameNo++;
+  // Sun strength follows its height a little so a low sun does not blow out the slider range.
+  const sunCol = L.sun;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, dst.f); gl.viewport(0, 0, W, H);
+  gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, src.t);
+  use(P.march, Object.assign(shared(), {
+    uHistory: 4, uRes: [W, H], uSub: [halton(acc % 64 + 1, 2) - 0.5, halton(acc % 64 + 1, 3) - 0.5],
+    uEye: eye, uCam: [...right, ...up, ...front],
+    uTan: tan, uSunDir: sd, uSunCol: sunCol, uZenith: L.zenith, uHorizon: L.horizon, uGround: L.ground, uAmb: L.amb, uBounce: L.bounce,
+    uFocus: S.focus, uTime: S.time, uWind: S.wind, uHaze: L.haze, uHalo: L.halo, uExposure: L.exposure,
+    uSeq: (frameNo * 0.61803398875) % 1, uBlend: Math.min(maxHistory, acc / (acc + 1)), uView: S.view,
+  }));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindTexture(gl.TEXTURE_2D, dst.t); gl.generateMipmap(gl.TEXTURE_2D);
+  const z = dot(sd, front);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
+  use(P.lens, {
+    uImg: 4, uOut: [canvas.width, canvas.height], uAspect: aspect, uSeq: (frameNo * 0.754877666) % 1, uSunCol: sunCol,
+    uSunUV: z > 0.05 ? [dot(sd, right) / z / tan / aspect * 0.5 + 0.5, dot(sd, up) / z / tan * 0.5 + 0.5] : [0.5, 0.5],
+    uShaft: z > 0.05 && S.view === 0 ? 0.9 * Math.min(1, (z - 0.05) * 4) * L.halo : 0,
+  });
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  cur = 1 - cur; acc++;
+}
+
+/* ------------------------------------------------------------------ */
+/* Controls                                                            */
+/* ------------------------------------------------------------------ */
+const pressed = (group, k) => group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === String(k))));
+const out = {
+  bearing: v => Math.round(v) + '°', elev: v => Math.round(v) + '°',
+  density: v => Math.round(v * 100) + '%', erosion: v => Math.round(v * 100) + '%', wind: v => (+v).toFixed(1) + '×',
+};
+function syncSliders() { for (const k in out) { $(k).value = S[k]; $(k + 'O').textContent = out[k](S[k]); } }
+function setLight(k) { S.light = k; S.bearing = LIGHTS[k].bearing; S.elev = LIGHTS[k].elev; dirty.light = true; pressed($('lights'), k); syncSliders(); }
+function setForm(k) { S.form = k; Object.assign(S, JSON.parse(JSON.stringify(FORMS[k].cam))); dirty.form = true; pressed($('forms'), k); $('stat').textContent = 'Building the cloud'; }
+function setView(k) { S.view = +k; acc = 0; pressed($('views'), k); }
+function setPaused(on) { S.paused = on; $('pause').setAttribute('aria-pressed', String(on)); $('pause').textContent = on ? 'Resume' : 'Pause'; }
+function setOpen(open) { $('advanced').hidden = !open; $('more').textContent = open ? 'Less' : 'More'; $('more').setAttribute('aria-expanded', String(open)); }
+
+$('forms').addEventListener('click', e => e.target.dataset.k && setForm(e.target.dataset.k));
+$('lights').addEventListener('click', e => e.target.dataset.k && setLight(e.target.dataset.k));
+$('views').addEventListener('click', e => e.target.dataset.k && setView(e.target.dataset.k));
+for (const k of ['bearing', 'elev', 'density']) $(k).addEventListener('input', e => { S[k] = +e.target.value; dirty.light = true; syncSliders(); });
+$('erosion').addEventListener('input', e => { S.erosion = +e.target.value; dirty.field = true; syncSliders(); });
+$('wind').addEventListener('input', e => { S.wind = +e.target.value; syncSliders(); });
+$('seed').addEventListener('click', () => { S.seed = (S.seed * 31 + 7) % 99991; dirty.form = true; });
+$('pause').addEventListener('click', () => setPaused(!S.paused));
+$('more').addEventListener('click', () => setOpen($('advanced').hidden));
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.key !== ' ') return;
+  if (e.key === ' ') { e.preventDefault(); setPaused(!S.paused); }
+  else if (e.key === 'n' || e.key === 'N') $('seed').click();
+  else if (e.key >= '1' && e.key <= '3') setForm(Object.keys(FORMS)[+e.key - 1]);
+});
+
+// Orbit and zoom.
+const stage = $('stage'), ptr = new Map(); let pinch = 0;
+const clampCam = () => { S.pitch = Math.max(-0.35, Math.min(1.2, S.pitch)); S.dist = Math.max(0.8, Math.min(26, S.dist)); acc = Math.min(acc, 1); };
+stage.addEventListener('pointerdown', e => { stage.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; });
+stage.addEventListener('pointermove', e => {
+  const p = ptr.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY;
+  if (ptr.size === 1) { S.yaw += dx * 0.005; S.pitch += dy * 0.004; clampCam(); }
+  else if (ptr.size === 2) {
+    const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (pinch) { S.dist *= pinch / d; clampCam(); }
+    pinch = d;
+  }
+});
+const lift = e => { ptr.delete(e.pointerId); pinch = 0; };
+stage.addEventListener('pointerup', lift); stage.addEventListener('pointercancel', lift);
+stage.addEventListener('wheel', e => { e.preventDefault(); S.dist *= Math.exp(e.deltaY * 0.0012); clampCam(); }, { passive: false });
+
+/* ------------------------------------------------------------------ */
+/* Loop                                                                */
+/* ------------------------------------------------------------------ */
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let last = 0, ema = 16, slow = 0, statAcc = 1, running = true;
+function tick(ms) {
+  if (!running) return;
+  requestAnimationFrame(tick);
+  const dt = Math.min(0.1, (ms - last) / 1000 || 0.016); last = ms;
+  resize(false);
+  const moving = !S.paused && S.wind > 0;
+  if (moving) S.time += dt;
+  // A paused, settled image needs no more frames.
+  if (!moving && acc > 48 && !dirty.form && !dirty.field && !dirty.light) return;
+  const rebuilt = dirty.form || dirty.field;
+  draw(moving ? 0.86 : 0.97);
+  if (!rebuilt) {
+    ema += (dt * 1000 - ema) * 0.08;
+    // Shrink the internal resolution once if the device cannot keep up.
+    if (ema > 24 && ++slow > 45 && scale > 0.45) { scale *= 0.82; slow = 0; ema = 18; resize(true); }
+    else if (ema <= 24) slow = 0;
+  }
+  statAcc += dt;
+  if (statAcc > 0.5) { statAcc = 0; $('stat').textContent = `${W}×${H} · ${Math.round(1000 / ema)} fps · ${lobeCount} lobes`; }
+}
+
+pressed($('forms'), S.form); pressed($('lights'), S.light); pressed($('views'), S.view); syncSliders();
+if (window.innerWidth < 700) setOpen(false);
+if (REDUCED) { S.wind = 0.3; syncSliders(); }
+resize(true);
+requestAnimationFrame(tick);
+
+// Hook for stills and tests: render n accumulated frames at a fixed size and return a JPEG data URL.
+window.__render = {
+  state: S, setForm, setLight, setView,
+  stop() { running = false; },
+  shot(n, w, h, internal) {
+    running = false; fixed = true; canvas.width = w; canvas.height = h;
+    for (const t of targets) { gl.deleteTexture(t.t); gl.deleteFramebuffer(t.f); }
+    W = internal ? internal[0] : w; H = internal ? internal[1] : h; targets = [target(W, H), target(W, H)]; acc = 0;
+    for (let i = 0; i < n; i++) draw(1);
+    return canvas.toDataURL('image/jpeg', 0.9);
+  },
+};
+})();
+</script>
+</body>
+</html>

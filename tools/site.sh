@@ -10,7 +10,7 @@ out="${1:-_site}"
 rm -rf "$out"
 mkdir -p "$out"
 cp index.html AESTHETIC.md "$out/"
-cp -R renders shared "$out/"
+cp -R renders shared notes "$out/"
 touch "$out/.nojekyll"
 
 head='<!doctype html>
