@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="../../shared/panel.css">
 </head>
 <body>
-<div class="rp-stage" id="stage" aria-label="White cherry blossom petals carried on the wind over a grey, grainy paper ground, like a woodblock print. Drag to blow wind, tap to make a whirl."></div>
+<div class="rp-stage" id="stage" aria-label="White cherry blossom petals carried on the wind over a dark, grainy ground, like a woodblock print. Drag to blow wind, tap to make a whirl."></div>
 
 <script src="../../shared/noise.js"></script>
 <script src="../../shared/sakura.js"></script>
@@ -20,9 +20,9 @@
 <script src="../../shared/petal2d.js"></script>
 <script src="../../shared/panel.js"></script>
 <script>
-/* Hanafubuki 2D: a woodblock print on a grey spring day (see AESTHETIC.md). White
-   petals with crisp shapes and a thin cool edge, blushing only at the claw, in three
-   depths over a cool, flat, grainy ground; the far ones lost in the air colour.
+/* Hanafubuki 2D: a woodblock print (see AESTHETIC.md). White petals with
+   crisp shapes and no outline, blushing only at the claw, in three depths over one
+   deep, flat, grainy pigment (ink, indigo or iron red); the far ones lost in the air colour.
    Carried on the shared wind field, and spawned with its breath: the air thins in
    a lull and each set pours petals in as a streamer from one branch upwind. */
 /* The wind per layer is the shared RP.Wind's state applied in 2D and kept
@@ -50,8 +50,22 @@ const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LAYERS = [
   { s: 0.55, z: -7, share: 0.34, haze: 0.5, alpha: 0.9 },
   { s: 0.76, z: -3, share: 0.33, haze: 0.22, alpha: 0.96 },
-  { s: 1.00, z: 0.5, share: 0.33, haze: 0, alpha: 1 },
+  { s: 1.00, z: 0.5, share: 0.315, haze: 0, alpha: 1 },
+  { s: 1.90, z: 4, share: 0.015, haze: 0, alpha: 1 },   // a handful passing close to the lens
 ];
+const MAIN = 2;           // the layer in focus, and the one the pointer pushes
+/* The lens (AESTHETIC.md), kept subtle: how far a point spreads, in screen heights, for a layer
+   at scale s. In focus at s = 1; the far layer and the close one soften, each by its distance. */
+const spreadAt = s => 0.0034 * Math.abs(1 - s);
+/** A sprite spread evenly over a disc of radius r px: copies laid on a sunflower's spiral. */
+function lensBlur(cv, r) {
+  const out = document.createElement('canvas'), n = Math.min(48, Math.max(16, Math.round(r * r * 2)));
+  out.width = cv.width; out.height = cv.height;
+  const c = out.getContext('2d');
+  c.globalCompositeOperation = 'lighter'; c.globalAlpha = 1 / n;
+  for (let i = 0; i < n; i++) { const a = i * 2.39996323, q = r * Math.sqrt((i + 0.5) / n); c.drawImage(cv, Math.cos(a) * q, Math.sin(a) * q); }
+  return out;
+}
 const PETAL_LEN = 0.36;   // world units at s = 1 (about 30 px on a laptop screen)
 const PSI_ALIGN = 0.75;   // 0: waves fixed in each layer's world, 1: fixed on screen
 const PSI_DEPTH = 0.035;  // how fast the waves change with depth (per world unit of z)
@@ -65,29 +79,31 @@ const PRESETS = [
   { name: 'Blizzard', I: 0.96 },
 ];
 
-/* Scenes. Value carries the picture: near-white petals on a ground that is cooler and
-   greyer (or, in Sumi, far darker) than they are. Pink belongs to the petals' claws only.
+/* Scenes. Value carries the picture: near-white petals on one flat, deep pigment, so the
+   ground does the outlining and no petal needs a line drawn round it. (A pale grey and an
+   unbleached-paper ground were tried and dropped: white on near-white looks washed out, and
+   the dark outline it then needs stands out more than the petal.)
      ground, bokashi  the flat ground, and the graded band at the top of the sheet
-     edge, edgeA      the petal's thin key-block line
+     edge, edgeA      the ground's own shade, only to part petals where they overlap
      grain            how strongly the paper's grain prints through
      haze             how far the distant petals sink into the ground colour
      ink              the wind lines' colour */
 const INK = RP.Sakura.INK;
 const SCENES = {
-  hanagumori: {
-    label: '花曇り Hanagumori',
-    ground: '#d5d2da', bokashi: INK.hatoba, bokashiA: 0.34, foot: '#cbc8d1',
-    edge: '#5f5b6c', edgeA: 0.62, hollow: '#8a8498', grain: 0.5, haze: 1, ink: INK.sumi, inkA: 0.55,
-  },
-  kinari: {
-    label: '生成 Kinari',
-    ground: '#ebe2cd', bokashi: '#b9a184', bokashiA: 0.26, foot: '#e2d6bd',
-    edge: '#6e5d4e', edgeA: 0.6, hollow: '#97836f', grain: 0.55, haze: 1, ink: INK.sumi, inkA: 0.55,
-  },
   sumi: {
     label: '墨 Sumi',
     ground: '#262226', bokashi: '#0c0a0d', bokashiA: 0.55, foot: '#2c282c',
     edge: '#100d10', edgeA: 0.5, hollow: '#6c6676', grain: 0.45, haze: 0.4, ink: INK.gofun, inkA: 0.4,
+  },
+  ai: {
+    label: '藍 Ai',
+    ground: '#1f4a6b', bokashi: '#0d2340', bokashiA: 0.72, foot: '#2a5b7a',
+    edge: '#0f2a44', edgeA: 0.3, hollow: '#5d7690', grain: 0.5, haze: 0.45, ink: INK.gofun, inkA: 0.4,
+  },
+  bengara: {
+    label: '弁柄 Bengara',
+    ground: '#7c3527', bokashi: '#3a1613', bokashiA: 0.7, foot: '#8d432f',
+    edge: '#401812', edgeA: 0.3, hollow: '#96705f', grain: 0.5, haze: 0.42, ink: INK.gofun, inkA: 0.4,
   },
 };
 const VARIANT_W = [0.35, 0.45, 0.2];   // petalPath: even, one lobe fuller (most), slim
@@ -176,7 +192,7 @@ function windAt2(li, x, y) {
   // pointer strokes push the front plane, and the others a little
   for (const bl of wind.blobs) {
     const dx = x - bl.x, dy = y - bl.y, f = 1 - bl.age / bl.life;
-    const e = Math.exp(-(dx * dx + dy * dy) / (bl.R * bl.R)) * f * f * (li === 2 ? 1 : 0.25);
+    const e = Math.exp(-(dx * dx + dy * dy) / (bl.R * bl.R)) * f * f * (li >= MAIN ? 1 : 0.25);
     wx += bl.vx * e; wy += bl.vy * e;
   }
   W2[0] = wx; W2[1] = wy;
@@ -194,16 +210,14 @@ function buildSprites() {
   sprites = LAYERS.map(L => [0, 1, 2].map(variant => S.TINTS.map((T, tint) => CURLS.map(k => {
     const shape = c => S.petalPath(c, variant);
     const half = PETAL_LEN * L.s * stage.unit * dpr / 2;
-    const w = Math.ceil(half * 2 + 4), h = w;
+    const blur = spreadAt(L.s) * stage.h * dpr;
+    const w = Math.ceil(half * 2 + 4 + blur * 2), h = w;
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const c = cv.getContext('2d');
     // a little narrower than the shared outline: broad lobes over a pointed claw read as a
     // heart at a few pixels across, an obovate petal does not
     c.translate(w / 2, h / 2); c.scale(half * NARROW_X, half);
-    // far petals a touch soft, as if through the spring haze (it also keeps the tip's V
-    // from reading as a heart at that size)
-    c.filter = L.s < 0.6 ? `blur(${(0.3 * dpr).toFixed(2)}px)` : 'none';
-    // the key-block line: thin and cool, about 0.8 css px whatever the petal's size
+    // a thin shade of the ground, about 0.8 css px, so overlapping petals stay apart; it can't be seen as a line
     const lw = Math.max(0.55, 0.75 * dpr * Math.sqrt(L.s)) / half, edge = rgb(P.edge, P.edgeA);
     const line = path => { path(); c.lineWidth = lw; c.strokeStyle = edge; c.stroke(); };
     // its face: the shared painting (white, blush and fleck at the claw, veins); far
@@ -228,7 +242,7 @@ function buildSprites() {
       c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-atop';
       c.fillStyle = air; c.globalAlpha = L.haze * P.haze; c.fillRect(0, 0, w, h);
     }
-    return { cv, w, h };
+    return { cv: blur > 0.6 ? lensBlur(cv, blur) : cv, w, h };
   }))));
 }
 
@@ -309,7 +323,7 @@ function spawn(i, anywhere) {
   // depth), so the surge arrives as a streamer. Only where petals enter is bunched; the
   // air itself stays divergence-free.
   const ribbon = !anywhere && wind.ribbon > 0.2 && Math.random() < wind.ribbon;
-  const li = (lay[i] = ribbon ? clamp(Math.round((wind.source.z + 1) * (LAYERS.length - 1) / 2), 0, LAYERS.length - 1) : pick(LAYER_W));
+  const li = (lay[i] = ribbon ? clamp(Math.round(wind.source.z + 1), 0, MAIN) : pick(LAYER_W));
   const L = LAYERS[li], V = layerView(L);
   let x, y;
   if (anywhere) { x = rand(V.x0, V.x1); y = rand(V.y0, V.y1); }
@@ -439,14 +453,14 @@ function drawTrails(c) {
 /* ------------------------------------------------------------------ */
 let gridTurn = 0, rebuildT = 0;
 stage.onResize(() => { wind.W = stage.halfW; grainCv = null; if (stage.pal.ground) { buildSprites(); buildGround(); } });
-stage.onScene(key => {
-  document.documentElement.dataset.theme = key === 'sumi' ? 'dark' : 'light';
+stage.onScene(() => {
+  document.documentElement.dataset.theme = 'dark';
   buildSprites(); buildGround();
 });
 
 function update(dt) {
   wind.step(dt);
-  sampleGrid(gridTurn % 3); gridTurn++;
+  sampleGrid(gridTurn % LAYERS.length); gridTurn++;
   updateParticles(dt);
   updateTrails(dt);
 }
@@ -492,8 +506,8 @@ const panel = new RP.Panel({
   onLines: on => { showLines = on; },
   hint: 'Drag across the screen to blow. Tap for a whirl. Keys 1–6 pick a wind.',
 });
-stage.applyScene('hanagumori', true);
-for (let i = 0; i < 3; i++) sampleGrid(i);
+stage.applyScene('sumi', true);
+for (let i = 0; i < LAYERS.length; i++) sampleGrid(i);
 /* For tools/flow.js: how clumped the petals are, how alike neighbouring layers move,
    and whether the wind is divergence-free. */
 window.__div = () => {

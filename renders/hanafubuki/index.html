@@ -55,35 +55,33 @@ const SCENES = {
   yozakura: {
     label: '夜桜 Night',
     sky: `linear-gradient(180deg, #0a0e24 0%, ${K.tetsukon} 28%, ${K.kon} 52%, #2c2b54 64%, #2c2b54 100%)`,
-    // lanterns along the far bank, out of focus
-    glow: [[9, 64, 3.5], [17, 63.5, 5], [26, 64.5, 3], [38, 63.8, 4.5], [52, 64.2, 3.5], [63, 63.6, 5.5], [77, 64.3, 3.5], [90, 63.8, 4.5]]
-      .map(([x, y, r]) => `radial-gradient(${r}vmin ${r * 0.8}vmin at ${x}% ${y}%, rgba(255,200,120,0.55), rgba(255,170,90,0.14) 40%, rgba(255,170,90,0) 70%)`)
-      .concat(['radial-gradient(80% 16% at 50% 64%, rgba(255,160,90,0.18), rgba(255,160,90,0) 70%)']).join(','),
+    // only the haze the lanterns warm; the lanterns themselves are drawn in the scene (see Lanterns)
+    glow: 'radial-gradient(75% 13% at 50% 63%, rgba(255,150,90,0.13), rgba(255,150,90,0) 72%)',
     fog: '#2c2b54', ground: '#1d1e36', groundB: '#131529',
     // lanterns behind the viewer and low: warm on every face turned toward us, the night cool in the shade
     light: [1.2, 0.88, 0.62], ambient: [0.15, 0.18, 0.36], lightDir: [0.3, 0.12, 1.0],
     fogNear: 10, fogFar: 42,
-    u: { uBack: [1.0, 0.6, 0.34], uRim: [0.5, 0.58, 1.0], uTrail: '#ffd6a0', uEmit: 0.07, uFace: 1, dark: 1 },
+    u: { uBack: [1.0, 0.6, 0.34], uRim: [0.5, 0.58, 1.0], uTrail: '#ffd6a0', uEmit: 0.07, uFace: 1, uLamp: 1, dark: 1 },
   },
   yugure: {
     label: '夕暮れ Dusk',
-    sky: `linear-gradient(180deg, ${K.kon} 0%, #4b4f86 26%, #9a86b0 46%, #e2a6a0 60%, ${K.shinonome} 68%, #f6c49c 72%, #b98a86 100%)`,
+    sky: `linear-gradient(180deg, ${K.kon} 0%, #4b4f86 26%, #9a86b0 46%, #e2a6a0 57%, #e9b7a0 64%, #e9b7a0 100%)`,
     glow: 'radial-gradient(45% 32% at 74% 68%, rgba(255,196,140,0.6), rgba(255,180,130,0) 70%)',
     fog: '#e9b7a0', ground: '#6f5560', groundB: '#54404c',
     // the sun is low and behind the petals: most of them are lit through
     light: [1.0, 0.74, 0.52], ambient: [0.42, 0.4, 0.6], lightDir: [0.55, 0.22, -0.8],
     fogNear: 12, fogFar: 52,
-    u: { uBack: [1.0, 0.64, 0.4], uRim: [1.0, 0.82, 0.7], uTrail: '#fff0e6', uEmit: 0.03, uFace: 1, dark: 1 },
+    u: { uBack: [1.0, 0.64, 0.4], uRim: [1.0, 0.82, 0.7], uTrail: '#fff0e6', uEmit: 0.03, uFace: 1, uLamp: 0, dark: 1 },
   },
   hanagumori: {
     label: '花曇り Cloudy',
-    sky: `linear-gradient(180deg, #a9adbd 0%, #c3c5cf 34%, ${K.hanagumori} 60%, #e6e2e3 72%, #e6e2e3 100%)`,
+    sky: `linear-gradient(180deg, #a9adbd 0%, #c3c5cf 34%, ${K.hanagumori} 56%, #e3dfe1 64%, #e3dfe1 100%)`,
     glow: 'radial-gradient(70% 40% at 60% 10%, rgba(255,255,255,0.35), rgba(255,255,255,0) 70%)',
     fog: '#e3dfe1', ground: '#8f8a8a', groundB: '#7b7677',
     light: [0.95, 0.95, 1.0], ambient: [0.66, 0.66, 0.72], lightDir: [0.2, 1.0, 0.35],
     fogNear: 14, fogFar: 62,
     // high key: the petals are lifted out of the grey by a slightly deeper base and rim
-    u: { uBack: [1.0, 0.86, 0.86], uRim: [0.4, 0.42, 0.5], uTrail: '#7d7f92', uEmit: 0, uFace: 0.97, dark: 0 },
+    u: { uBack: [1.0, 0.86, 0.86], uRim: [0.4, 0.42, 0.5], uTrail: '#7d7f92', uEmit: 0, uFace: 0.97, uLamp: 0, dark: 0 },
   },
 };
 
@@ -292,28 +290,24 @@ const renderUniforms = Object.assign({
   tTA: simUniforms.tTA, tTB: simUniforms.tTB, tTC: simUniforms.tTC, tTD: simUniforms.tTD,
   uCalm: { value: 1 },
   uHalfH: { value: 400 },   // drawing-buffer height / 2, for petal size in pixels
-  uTexSize: { value: SIZE },
   uTintF: { value: tintFace }, uTintB: { value: tintBlush },
   uFleck: { value: new THREE.Color().fromArray(RP.Sakura.lin(RP.Sakura.INK.karakurenai)) },
 }, U);
 
-/* One in BOKEH_EVERY petals is drawn as if it passed just in front of the lens: moved
-   along its line of sight to 2–4 units from the camera (same place on screen, much
-   larger) and out of focus. They give the frame a foreground without simulating one. */
-const BOKEH_EVERY = 240;
-const petalVS = bokeh => /* glsl */ `
+/* One vertex shader for every petal. lens = false: in the scene. lens = true: a foreground
+   petal, drawn as the camera sees it but into its own tile of a picture (see Foreground). */
+const petalVS = lens => /* glsl */ `
     attribute vec2 aUV;
     attribute vec2 aRef;
     uniform sampler2D tPos, tRot, tAux, tTA, tTB, tTC, tTD;
-    uniform float uCalm, uHalfH, uTexSize;
+    uniform float uCalm, uHalfH;
     varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vDepth; varying float vPx; varying float vCover;
-    varying float vBlur; varying float vTint;
+    varying float vTint;
+    ${lens ? 'attribute vec4 aFrame, aTile;' : ''}
     ${RP.glsl.quat}
     void main() {
       vec4 P = texture2D(tPos, aRef);
-      float idx = floor(aRef.y * uTexSize) * uTexSize + floor(aRef.x * uTexSize);
-      bool near = mod(idx, ${BOKEH_EVERY}.0) == 7.0;
-      if (P.w < -0.5 || near != ${bokeh}) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
+      if (P.w < -0.5) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
       vec4 R = texture2D(tRot, aRef), A = texture2D(tAux, aRef);
       vec4 TA = texture2D(tTA, aRef), TB = texture2D(tTB, aRef), TC = texture2D(tTC, aRef), TD = texture2D(tTD, aRef);
 
@@ -346,13 +340,6 @@ const petalVS = bokeh => /* glsl */ `
 
       vec3 c = P.xyz;
       float scale = TB.w * R.w;
-      if (${bokeh}) {
-        // slide along the line of sight to just in front of the lens
-        vec3 ray = P.xyz - cameraPosition;
-        float d0 = length(ray), d1 = 2.0 + 2.0 * h2;
-        c = cameraPosition + ray * (d1 / d0);
-        scale *= 1.4;
-      }
       // a petal smaller than MINPX on screen is drawn at MINPX and faded to match,
       // so far petals don't blink as they cross the pixel grid
       const float MINPX = 2.5;
@@ -360,14 +347,17 @@ const petalVS = bokeh => /* glsl */ `
       float px = scale * projectionMatrix[1][1] * uHalfH / max(zc, 0.1);
       float grow = max(1.0, MINPX / max(px, 0.01));
       vPx = px * grow; vCover = pow(1.0 / grow, 1.5);
-      vBlur = ${bokeh} ? 0.55 : 0.0;
-      vec3 wp = qrot(q, p * scale * grow * (1.0 + vBlur * 0.35)) + c;
+      vec3 wp = qrot(q, p * scale * grow) + c;
       vN = qrot(q, n);
       vV = cameraPosition - wp;
       vUV = aUV; vTint = TD.y;
       vec4 mv = viewMatrix * vec4(wp, 1.0);
       vDepth = -mv.z;
       gl_Position = projectionMatrix * mv;
+      ${lens ? `
+      // aFrame: centre and half-size of the tile's view on screen; aTile: its place in the picture
+      vec2 tq = (gl_Position.xy / gl_Position.w - aFrame.xy) / aFrame.zw;
+      gl_Position = vec4(aTile.xy + tq * aTile.zw, gl_Position.z / gl_Position.w, 1.0);` : ''}
     }`;
 
 const petalFS = /* glsl */ `
@@ -375,7 +365,7 @@ const petalFS = /* glsl */ `
     uniform vec3 uTintF[4], uTintB[4];
     uniform float uFogNear, uFogFar, uEmit, uFace;
     varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vDepth; varying float vPx; varying float vCover;
-    varying float vBlur; varying float vTint;
+    varying float vTint;
     void main() {
       vec3 n = normalize(vN);
       if (!gl_FrontFacing) n = -n;
@@ -406,12 +396,7 @@ const petalFS = /* glsl */ `
       float rim = pow(1.0 - abs(dot(n, v)), 3.0);
       vec3 lit = col * (uAmbient + uLight * diff) + col * uBack * back + uLight * sheen + col * uEmit + uRim * rim * 0.35;
       lit = mix(lit, uFog, smoothstep(uFogNear, uFogFar, vDepth));
-      // out of focus: a soft edge all round (distance to the outline in petal space)
       float a = vCover;
-      if (vBlur > 0.0) {
-        float e = min(min(1.0 - abs(vUV.x), vUV.y * 2.5), (1.0 - vUV.y) * 3.0);
-        a *= smoothstep(0.0, vBlur, e) * 0.75;
-      }
       gl_FragColor = vec4(lit * a, a);
     }`;
 
@@ -424,15 +409,295 @@ const petalMat = new THREE.ShaderMaterial({
 const petals = new THREE.Mesh(petalGeo, petalMat);
 petals.frustumCulled = false;
 stage.scene.add(petals);
-// the out-of-focus few, drawn last without writing depth, so their soft edges blend over everything
-const bokehMat = new THREE.ShaderMaterial({
-  uniforms: renderUniforms, side: THREE.DoubleSide, transparent: true, premultipliedAlpha: true, depthWrite: false,
-  vertexShader: petalVS(true), fragmentShader: petalFS,
+
+/* ------------------------------------------------------------------ */
+/* The lens                                                            */
+/* How far a point spreads follows from how far it is: a disc of radius */
+/* APERTURE · |d − FOCUS| / d, in screen heights, d from the camera.    */
+/* ------------------------------------------------------------------ */
+const FOCUS = 14, APERTURE = 0.0036;
+const spreadAt = d => APERTURE * Math.abs(d - FOCUS) / d;
+
+/* ------------------------------------------------------------------ */
+/* Foreground: a few petals passing close in front of the camera        */
+/*                                                                      */
+/* They have a flight of their own, on the CPU, 2 to 6 units from the   */
+/* lens. The ground is out of frame that close, so they sweep in from   */
+/* an edge and out past another; they never land in view.               */
+/*                                                                      */
+/* Their blur is a lens's, not a softened edge: each petal is lit once, */
+/* sharp, into a tile of a small picture, and every point of it is then */
+/* spread evenly over a disc, added up as light. (As in wake-on's       */
+/* memories and storybook, StoryShaders.metal.)                         */
+/* ------------------------------------------------------------------ */
+const NEAR_N = NARROW ? 8 : 16;
+const NEAR_D0 = 2.4, NEAR_D1 = 6.0;     // distance range from the camera
+const NEAR_AIR = 0.55;                  // the air is slower round the viewer; at full speed they only flash by
+const CELL = 160, CELLS = 4, ATLAS = CELL * CELLS;
+const LENS_TAPS = 96, TEXELS_PER_DISC = 6;   // the taps then fall about a texel apart
+const near = Array.from({ length: NEAR_N }, () => ({ on: false, wait: rand(0, 3) }));
+
+const nearTex = {};
+for (const k of ['tPos', 'tRot', 'tAux', 'tTA', 'tTB', 'tTC', 'tTD']) nearTex[k] = RP.GPGPU.dataTexture(new Float32Array(NEAR_N * 4), NEAR_N, 1);
+const nearGeo = new THREE.InstancedBufferGeometry();
+nearGeo.setIndex(petalGeo.index);
+nearGeo.setAttribute('position', petalGeo.attributes.position);
+nearGeo.setAttribute('aUV', petalGeo.attributes.aUV);
+nearGeo.setAttribute('aRef', new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: NEAR_N }, (_, i) => [(i + 0.5) / NEAR_N, 0.5]).flat()), 2));
+const aFrame = new THREE.InstancedBufferAttribute(new Float32Array(NEAR_N * 4), 4);
+const aTile = new THREE.InstancedBufferAttribute(new Float32Array(NEAR_N * 4), 4);
+const aLens = new THREE.InstancedBufferAttribute(new Float32Array(NEAR_N * 4), 4);
+nearGeo.setAttribute('aFrame', aFrame); nearGeo.setAttribute('aTile', aTile);
+nearGeo.instanceCount = NEAR_N;
+
+const nearUniforms = Object.assign({}, renderUniforms);
+for (const [k, t] of Object.entries(nearTex)) nearUniforms[k] = { value: t };
+const nearScene = new THREE.Scene();
+{
+  const m = new THREE.Mesh(nearGeo, new THREE.ShaderMaterial({
+    uniforms: nearUniforms, side: THREE.DoubleSide, vertexShader: petalVS(true), fragmentShader: petalFS,
+  }));
+  m.frustumCulled = false;
+  nearScene.add(m);
+}
+const nearRT = new THREE.WebGLRenderTarget(ATLAS, ATLAS, { samples: 4 });
+
+const lensGeo = new THREE.InstancedBufferGeometry();
+lensGeo.setIndex([0, 1, 2, 2, 1, 3]);
+lensGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
+lensGeo.setAttribute('aFrame', aFrame); lensGeo.setAttribute('aTile', aTile); lensGeo.setAttribute('aLens', aLens);
+lensGeo.instanceCount = NEAR_N;
+const lensMat = new THREE.ShaderMaterial({
+  uniforms: { tPic: { value: nearRT.texture } },
+  transparent: true, premultipliedAlpha: true, depthWrite: false, depthTest: false,
+  vertexShader: /* glsl */ `
+    attribute vec4 aFrame, aTile, aLens;      // aLens: disc radius in the picture (x, y), opacity
+    varying vec2 vUv; varying vec4 vBox; varying vec3 vLens;
+    void main() {
+      vUv = (aTile.xy + position.xy * aTile.zw) * 0.5 + 0.5;
+      vBox = vec4(aTile.xy - aTile.zw, aTile.xy + aTile.zw) * 0.5 + 0.5;
+      vLens = aLens.xyz;
+      gl_Position = aLens.z > 0.0 ? vec4(aFrame.xy + position.xy * aFrame.zw, 0.0, 1.0) : vec4(0.0, 0.0, -2.0, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tPic;
+    varying vec2 vUv; varying vec4 vBox; varying vec3 vLens;
+    void main() {
+      vec4 sum = vec4(0.0);
+      for (int i = 0; i < ${LENS_TAPS}; i++) {
+        // spread evenly over the disc: a sunflower's spiral
+        float a = float(i) * 2.39996323, r = sqrt((float(i) + 0.5) / ${LENS_TAPS}.0);
+        vec2 uv = vUv + r * vec2(cos(a), sin(a)) * vLens.xy;
+        if (uv.x < vBox.x || uv.y < vBox.y || uv.x > vBox.z || uv.y > vBox.w) continue;
+        vec4 c = texture2D(tPic, uv);
+        sum += vec4(pow(c.rgb / max(c.a, 1e-3), vec3(2.2)) * c.a, c.a);   // as light, by how much of it is there
+      }
+      sum /= ${LENS_TAPS}.0;
+      float a = sum.a * vLens.z;
+      gl_FragColor = vec4(pow(sum.rgb / max(sum.a, 1e-3), vec3(1.0 / 2.2)) * a, a);
+    }`,
 });
-const bokehPetals = new THREE.Mesh(petalGeo, bokehMat);
-bokehPetals.frustumCulled = false;
-bokehPetals.renderOrder = 2;
-stage.scene.add(bokehPetals);
+const lensMesh = new THREE.Mesh(lensGeo, lensMat);
+lensMesh.frustumCulled = false;
+lensMesh.renderOrder = 2;
+stage.scene.add(lensMesh);
+
+const camR = new THREE.Vector3(), camU = new THREE.Vector3(), camB = new THREE.Vector3(), nv = new THREE.Vector3(), W3 = [0, 0, 0];
+const easeStep = (a, b, x) => RP.util.smooth(a, b, x);
+
+function launchNear(f) {
+  const cam = stage.camera, th = Math.tan(cam.fov * Math.PI / 360);
+  // nearer ones are rarer: there is less air to be in
+  let d = NEAR_D0 + (NEAR_D1 - NEAR_D0) * Math.pow(Math.random(), 0.7);
+  const size = 0.2 * Math.exp(rand(-0.3, 0.3));
+  let x, y;
+  const m = size * 0.6 + spreadAt(d) * 2 * d * th;     // starts just out of frame, blur and all
+  const hh = d * th + m, hw = d * th * cam.aspect + m;
+  const inflow = Math.abs(wind.dirX) * wind.P.base * NEAR_AIR * hh, falling = 0.8 * hw;
+  if (Math.abs(wind.dirZ) > 0.8) {
+    // blowing toward or away from us: they come in along the line of sight, and fade in with distance
+    d = wind.dirZ > 0 ? NEAR_D1 : NEAR_D0; x = rand(-hw, hw) * 0.8; y = rand(-hh, hh) * 0.8;
+  } else if (Math.random() < inflow / (inflow + falling)) { x = wind.dirX > 0 ? -hw : hw; y = rand(-0.5, 1) * hh; }
+  else { x = rand(-1, 1) * hw - wind.dirX * wind.breath * hw * 0.3; y = hh; }
+  f.p = cam.position.clone().addScaledVector(camR, x).addScaledVector(camU, y).addScaledVector(camB, -d);
+  const w = wind.windAt(f.p.x, f.p.y, f.p.z, W3);
+  f.v = [w[0] * NEAR_AIR, w[1] * NEAR_AIR - 0.6, w[2] * NEAR_AIR];
+  const ax = nv.set(rand(-1, 1), rand(-0.4, 0.4), rand(-1, 1)).normalize();
+  Object.assign(f, {
+    on: true, age: 0, size, rel: 0, bend: 0,
+    fall: rand(0.55, 0.95), resp: rand(1.6, 3.6), flutter: rand(1.4, 2.6), swing: rand(0.35, 0.85), glide: rand(0.25, 0.75),
+    spin: rand(0.15, 0.9) * (Math.random() < 0.5 ? -1 : 1), gain: rand(0.4, 1.0), yaw: rand(-0.35, 0.35),
+    ph: rand(0, 6.283), tumble: rand(0, 6.283), head: rand(0, 6.283), axis: [ax.x, ax.y, ax.z],
+    tint: RP.Sakura.pickTint(), slim: Math.random() < 0.18 ? 1 : 0, lobe: rand(-1, 1),
+  });
+}
+
+/** Fly the foreground petals, light each into its tile, and hand the lens where to spread it. */
+function stepForeground(dt) {
+  const cam = stage.camera, th = Math.tan(cam.fov * Math.PI / 360), calm = 1 - 0.55 * wind.I;
+  cam.updateMatrixWorld();
+  cam.matrixWorld.extractBasis(camR, camU, camB);
+  const H = stage.renderer.domElement.height;
+  const want = Math.min(NEAR_N, Math.round((2.5 + 10 * wind.I) * Math.sqrt(density)));
+  let flying = near.reduce((n, f) => n + (f.on ? 1 : 0), 0);
+  near.forEach((f, i) => {
+    if (!f.on) {
+      // they come loose with the same breath as the rest: hardly any in a lull, several in a set
+      f.wait -= dt * wind.shed;
+      if (f.wait <= 0 && flying < want) { launchNear(f); flying++; }
+    }
+    let alpha = 0;
+    if (f.on) {
+      const w = wind.windAt(f.p.x, f.p.y, f.p.z, W3), r = f.rel;
+      f.age += dt;
+      f.ph += dt * f.flutter * (1 + 0.12 * r); f.head += dt * f.yaw * (1 + 0.3 * r);
+      const sn = Math.sin(f.ph), cs = Math.cos(f.ph), k = 1 - Math.exp(-dt * f.resp);
+      const t = [w[0] * NEAR_AIR + Math.sin(f.head) * f.glide * cs * calm,
+                 w[1] * NEAR_AIR - f.fall * (0.7 + 0.6 * sn * sn),
+                 w[2] * NEAR_AIR + Math.cos(f.head) * f.glide * cs * calm];
+      for (let a = 0; a < 3; a++) f.v[a] += (t[a] - f.v[a]) * k;
+      f.p.x += f.v[0] * dt; f.p.y += f.v[1] * dt; f.p.z += f.v[2] * dt;
+      f.rel += (Math.hypot(w[0] - f.v[0], w[1] - f.v[1], w[2] - f.v[2]) - f.rel) * (1 - Math.exp(-dt * 4));
+      f.tumble += dt * (f.spin * (0.4 + 0.6 * calm) + Math.sign(f.spin) * f.rel * f.gain * 0.7);
+      f.bend += (Math.min(1, Math.max(0, (f.rel - 0.9) / 5)) - f.bend) * (1 - Math.exp(-dt * 6));
+
+      nv.copy(f.p).sub(cam.position);
+      const x = nv.dot(camR), y = nv.dot(camU), d = -nv.dot(camB);
+      const disc = spreadAt(d), half = f.size * 0.62;       // screen heights; world half-extent, any way up
+      const rad = half / (d * th) + disc * 2;                // half-size on screen, blur included, in ndc y
+      const nx = x / (d * th * cam.aspect), ny = y / (d * th);
+      // gone once it is out past an edge (upwind and above it may still be on its way in)
+      const out = d < 1.2 || d > NEAR_D1 + 1 || ny < -1 - rad ||
+        (f.age > 0.5 && (Math.abs(nx) > 1 + rad / cam.aspect + 0.15 || ny > 1 + rad + 0.6));
+      if (out) { f.on = false; f.wait = rand(0.2, 2.2); }
+      else {
+        alpha = easeStep(1.2, 1.8, d) * (1 - easeStep(NEAR_D1, NEAR_D1 + 1, d));
+        if (Math.abs(wind.dirZ) > 0.8) alpha *= easeStep(0, 0.8, f.age);
+        // only as many texels as the disc needs: 6 across its radius
+        const e = rad * H / 2, R = disc * H, side = Math.min(CELL - 4, Math.max(24, 2 * e / R * TEXELS_PER_DISC));
+        const cx = (i % CELLS + 0.5) * CELL, cy = (Math.floor(i / CELLS) + 0.5) * CELL;
+        aFrame.setXYZW(i, nx, ny, rad / cam.aspect, rad);
+        aTile.setXYZW(i, cx / ATLAS * 2 - 1, cy / ATLAS * 2 - 1, side / ATLAS, side / ATLAS);
+        const uv = R / (2 * e) * side / ATLAS;
+        aLens.setXYZW(i, uv, uv, alpha, 0);
+      }
+    }
+    const o = i * 4, T = k => nearTex[k].image.data;
+    if (!f.on) { T('tPos')[o + 3] = -1; aLens.setXYZW(i, 0, 0, 0, 0); return; }
+    T('tPos').set([f.p.x, f.p.y, f.p.z, 0], o);
+    T('tRot').set([f.ph, f.tumble, f.head, 1], o);
+    T('tAux').set([f.bend, 0, 0, 0], o);
+    T('tTA').set([f.fall, f.resp, f.flutter, f.swing], o);
+    T('tTB').set([f.glide, f.spin, f.gain, f.size], o);
+    T('tTC').set([...f.axis, 0], o);
+    T('tTD').set([f.yaw, f.tint, f.slim, f.lobe], o);
+  });
+  for (const t of Object.values(nearTex)) t.needsUpdate = true;
+  aFrame.needsUpdate = aTile.needsUpdate = aLens.needsUpdate = true;
+  const r = stage.renderer;
+  r.setRenderTarget(nearRT); r.clear(); r.render(nearScene, cam); r.setRenderTarget(null);
+}
+
+/* ------------------------------------------------------------------ */
+/* Lanterns: paper lanterns strung between posts on the far bank        */
+/*                                                                      */
+/* Real sizes at real distances, so they shrink, dim and close up on    */
+/* the horizon as they recede. Each is a ribbed paper body with dark    */
+/* rims top and bottom, brightest where the flame sits; the same lens   */
+/* softens them only slightly, so they keep their shape.                */
+/* ------------------------------------------------------------------ */
+const lamps = [], cords = [];
+{
+  let seed = 41; const r = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647; };
+  // rows of posts, near to far: depth, spacing of the posts, height of the cord, how many hang in a span
+  for (const [z, gap, top, n] of [[-20, 11, 4.9, 5], [-36, 13, 4.5, 5]]) {
+    const span = Math.ceil((15 - z) * 1.25 / gap), shift = r(0, gap);
+    for (let k = -span; k <= span; k++) {
+      const x0 = k * gap + shift, x1 = x0 + gap, zz = z + r(-0.6, 0.6), sag = r(0.5, 0.8);
+      const at = t => [x0 + (x1 - x0) * t, top - 4 * sag * t * (1 - t), zz];
+      cords.push([x0, 0, zz], [x0, top, zz]);
+      for (let q = 0; q < 10; q++) cords.push(at(q / 10), at((q + 1) / 10));
+      for (let q = 0; q < n; q++) {
+        if (r(0, 1) < 0.12) continue;                        // a few gone, so it isn't a pattern
+        const p = at((q + 0.5) / n);
+        lamps.push({ p, h: r(0.84, 1.0), glow: r(0.78, 1.06), seed: r(0, 100) });
+      }
+    }
+  }
+}
+const lampUniforms = Object.assign({ uTime: { value: 0 }, uSway: { value: 0 } }, U);
+const lampGeo = new THREE.InstancedBufferGeometry();
+lampGeo.setIndex([0, 1, 2, 2, 1, 3]);
+lampGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
+lampGeo.setAttribute('aPos', new THREE.InstancedBufferAttribute(new Float32Array(lamps.flatMap(l => l.p)), 3));
+lampGeo.setAttribute('aLamp', new THREE.InstancedBufferAttribute(new Float32Array(lamps.flatMap(l => [l.h, l.glow, l.seed])), 3));
+lampGeo.instanceCount = lamps.length;
+const lampMesh = new THREE.Mesh(lampGeo, new THREE.ShaderMaterial({
+  uniforms: lampUniforms, transparent: true, premultipliedAlpha: true, depthWrite: false,
+  vertexShader: /* glsl */ `
+    attribute vec3 aPos, aLamp;
+    uniform float uTime, uSway;
+    varying vec2 vP; varying float vSoft, vGlow, vFar;
+    const float HALO = 3.6;               // the quad reaches this many lantern half-heights out
+    void main() {
+      float hh = aLamp.x * 0.5;
+      vec4 mv = viewMatrix * vec4(aPos, 1.0);
+      float d = -mv.z;
+      // swings from the cord: a lean with the wind, and its own slow pendulum
+      float a = uSway + (0.025 + abs(uSway) * 0.35) * sin(uTime * (1.5 + 0.02 * aLamp.z) + aLamp.z);
+      vec2 q = position.xy * HALO * hh;
+      vec2 hang = vec2(sin(a), -cos(a)) * hh * 1.25;
+      mv.xy += hang + vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a));
+      vP = position.xy * HALO;            // in half-heights
+      // the lens: disc radius in screen heights, turned into half-heights here
+      float disc = ${APERTURE} * abs(d - ${FOCUS}.0) / d;
+      vSoft = disc * 2.0 * d / projectionMatrix[1][1] / hh;
+      vGlow = aLamp.y * (0.95 + 0.05 * sin(uTime * 2.3 + aLamp.z * 7.0) * sin(uTime * 5.1 + aLamp.z));
+      vFar = smoothstep(30.0, 75.0, d);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform float uLamp;
+    varying vec2 vP; varying float vSoft, vGlow, vFar;
+    void main() {
+      vec2 p = vP;
+      float s = max(vSoft, fwidth(p.y) * 0.75);
+      // body: a round-shouldered barrel, 0.74 as wide as it is tall, cut flat by its rims
+      vec2 b = vec2(p.x / 0.74, p.y);
+      float k = pow(pow(abs(b.x), 2.3) + pow(abs(b.y), 2.3), 1.0 / 2.3);
+      float body = 1.0 - smoothstep(1.0 - s, 1.0 + s, k);
+      float rimY = abs(p.y) - 0.86;
+      float rim = (1.0 - smoothstep(-s, s, abs(rimY) - 0.1)) * (1.0 - smoothstep(-s, s, abs(p.x) - 0.40));
+      body *= 1.0 - smoothstep(-s, s, rimY);
+      // light through paper: hot round the flame, amber, then ember at the shoulders
+      float hot = exp(-dot((p - vec2(0.0, -0.12)) * vec2(1.7, 1.15), (p - vec2(0.0, -0.12)) * vec2(1.7, 1.15)));
+      vec3 col = mix(vec3(0.74, 0.29, 0.14), vec3(0.98, 0.66, 0.34), smoothstep(0.12, 0.6, hot));
+      col = mix(col, vec3(1.0, 0.93, 0.74), smoothstep(0.58, 0.98, hot));
+      // bamboo ribs, only while they are wide enough to see
+      float ribs = 0.5 + 0.5 * cos(p.y * 22.0);
+      col *= 1.0 - 0.16 * ribs * (1.0 - smoothstep(0.06, 0.2, s));
+      col = min(col * vGlow, vec3(1.0));
+      // what the air round it catches: tight, and gone before the next lantern
+      float r = length(p * vec2(1.1, 1.0));
+      float halo = 0.26 * exp(-max(r - 0.75, 0.0) * 1.9) * (1.0 - smoothstep(2.4, 3.6, r)) * vGlow;
+      float dim = 1.0 - 0.55 * vFar;
+      vec3 add = vec3(1.0, 0.52, 0.22) * halo * dim * (1.0 - body);
+      vec3 c = mix(col, vec3(0.72, 0.36, 0.2), 0.7 * vFar) * body;    // further off: dimmer and redder, through more air
+      c = mix(c, vec3(0.09, 0.05, 0.08), rim * 0.95);
+      float a = max(body, rim * 0.95);
+      gl_FragColor = vec4(c + add, a) * uLamp;      // the halo only adds light
+    }`,
+}));
+lampMesh.frustumCulled = false; lampMesh.renderOrder = -1;
+const cordMesh = new THREE.LineSegments(
+  new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(cords.flat(), 3)),
+  new THREE.ShaderMaterial({
+    uniforms: lampUniforms, transparent: true, depthWrite: false,
+    vertexShader: `varying float vD; void main() { vec4 mv = viewMatrix * vec4(position, 1.0); vD = -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float uLamp; varying float vD; void main() { gl_FragColor = vec4(0.05, 0.05, 0.11, uLamp * 0.75 * (1.0 - smoothstep(30.0, 75.0, vD))); }`,
+  }));
+cordMesh.frustumCulled = false; cordMesh.renderOrder = -2;
+stage.scene.add(cordMesh, lampMesh);
 
 /* ------------------------------------------------------------------ */
 /* Wind lines: a ring buffer of recent positions for TRAIL_N petals     */
@@ -545,6 +810,9 @@ stage.start(dt => {
   renderUniforms.uCalm.value = 1 - 0.55 * wind.I;
   renderUniforms.uHalfH.value = stage.renderer.domElement.height / 2;
 
+  stepForeground(dt);
+  lampUniforms.uTime.value += dt; lampUniforms.uSway.value = wind.dirX * (0.02 + 0.10 * wind.I + 0.12 * wind.pressure);
+
   trailAcc += dt;
   if (trailAcc >= 1 / 24) {
     trailAcc = 0;
@@ -563,7 +831,7 @@ stage.start(dt => {
 });
 
 // for tools/measure.js
-window.__render = { get count() { return drawCount; }, wind, stage, panel };
+window.__render = { get count() { return drawCount; }, get foreground() { return near.filter(f => f.on); }, wind, stage, panel };
 })();
 </script>
 </body>

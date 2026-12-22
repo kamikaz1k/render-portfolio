@@ -5,7 +5,7 @@ Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that 
 | Render | What it is | Status |
 |---|---|---|
 | [Hanafubuki](renders/hanafubuki/) | Petals at night under lanterns (also dusk and a cloudy day), from still air to a petal blizzard | Done |
-| [Hanafubuki 2D](renders/hanafubuki-2d/) | A woodblock print on a cloudy blossom day: crisp white petals on a cool, grainy ground | Done |
+| [Hanafubuki 2D](renders/hanafubuki-2d/) | A woodblock print: crisp white petals on one deep, grainy pigment (ink, indigo or iron red) | Done |
 | [Hanafubuki Layers](renders/hanafubuki-layers/) | Cut washi: indigo-dyed paper planes, each with its own 2D wind | Done |
 | [Hanafubuki Layers 3D](renders/hanafubuki-layers-3d/) | The planes at dawn, with curled 3D petals lit through by a low sun | Done |
 | [Hanafubuki Anime](renders/hanafubuki-anime/) | A painted afternoon: low sun, backlit petals, a branch that sheds in sets | Done |
@@ -23,6 +23,7 @@ Published at https://kamikaz1k.github.io/render-portfolio/ by `.github/workflows
 index.html              showcase
 AESTHETIC.md            the house look: petals, colour, gusting
 renders/<name>/         one render per folder: index.html + poster.jpg
+appendix/original/      the first five Hanafubuki renders with the shared scripts they used, frozen (commit f83261f)
 shared/
   noise.js              CPU simplex noise and small helpers
   sakura.js             RP.Sakura: traditional colours, the petal outline (2D path and mesh), tints, face painting
@@ -108,4 +109,4 @@ Layers with the petals drawn as an instanced 3D mesh in WebGL 2 instead of pre-d
 
 ## Hanafubuki at night
 
-The 3D render opens on 夜桜 (Yozakura): lanterns behind the viewer light every petal face turned toward us warm, while the night stays cool in the shade. A thin petal glows when light comes through it (the back term). An edge-on petal gets a faint rim instead of a dark line. One petal in 240 is drawn as if it were passing just in front of the lens: it slides along its line of sight to 2 to 4 units from the camera, so it stays in the same place on screen but much larger. It is drawn soft-edged in a second pass without writing depth. That gives the frame an out-of-focus foreground without simulating one. Petals wait (dead) after they leave or have rested, and come loose again at a rate set by `wind.shed`, so the air thins in a lull. In a gust set, many of them enter through the upwind face as one streamer around `wind.source`. 120 fps at every preset on M1 Max.
+The 3D render opens on 夜桜 (Yozakura): lanterns behind the viewer light every petal face turned toward us warm, while the night stays cool in the shade. A thin petal glows when light comes through it (the back term). An edge-on petal gets a faint rim instead of a dark line. Up to 16 foreground petals fly on their own, on the CPU, 2.4 to 6 units from the camera. The ground is out of frame that close, so they enter past one edge and leave past another and never land in view. Each is lit once, sharp, into a tile of a small multisampled picture, then every point is spread over an even disc of 96 samples added up as light, the disc's radius following from the distance (the method is from wake-on's memories and storybook). The lanterns are 3D: paper bodies hung on sagging cords between posts, at real sizes 20 and 36 units behind the origin, swinging with the wind and softened by the same lens. Petals wait (dead) after they leave or have rested, and come loose again at a rate set by `wind.shed`, so the air thins in a lull. In a gust set, many of them enter through the upwind face as one streamer around `wind.source`. 120 fps at every preset on M1 Max.

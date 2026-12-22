@@ -13,13 +13,19 @@ All five renders share one point of view. This page says what it is and why, so 
 - **Shape**: broad obovate, a little longer than wide, widest about a third from the tip, a narrow claw at the base, and a small shallow V at the tip (about 8% of the length). One lobe is often fuller than the other. A few petals are slimmer. In code: `RP.Sakura.petalPath` (2D) and `RP.Sakura.halfWidth` / `notch` (meshes).
 - **Colour lives at the base.** Nearly white face (胡粉 gofun, 桜色 sakura), a blush from the claw (薄桜, 撫子, 鴇), and a small crimson fleck (韓紅) right at the claw. A few fine veins fan toward the tip. About half the petals are white, a third faintly pink, and a few warmer. `RP.Sakura.TINTS`, `pickTint`, `paintFace`.
 - **Petals are thin.** When light is behind a petal it glows warm (translucency). When a petal is edge-on it is a sliver with a lit rim, never a hard dark line.
-- **Size varies a lot** (about 0.7x to 1.4x), and depth adds to it. Near petals may be out of focus. Far petals dissolve into the air colour rather than shrinking into noise.
+- **Size varies a lot** (about 0.7x to 1.4x), and depth adds to it. Petals close to the camera are out of focus, blurred as a lens does it (see below). Far petals dissolve into the air colour rather than shrinking into noise.
 
 ## Colour
 
 - **Value carries the picture, not saturation.** Petals sit near the top of the value range. Each scene puts them against a ground that is clearly darker (indigo, dusk, ink) or, in the high-key scenes, a ground that is cooler and greyer than they are.
 - **One cool dominant plus one warm accent.** Indigo with lantern gold, dove grey with dawn peach, cobalt with afternoon sun. Pink is never the dominant hue of a scene. It belongs to the petals.
 - **Picked from the traditional colours** (`RP.Sakura.INK`): 藍 ai, 紺 kon, 鉄紺 tetsukon, 鳩羽鼠 hatoba-nezumi, 銀鼠 gin-nezumi, 生成 kinari, 東雲 shinonome, 山吹 yamabuki and others. Scenes are named for the moment they show: 花曇り hanagumori (a cloudy blossom-day sky), 夕暮れ yūgure (dusk), 夜桜 yozakura (blossoms at night).
+
+- **No outlines.** The ground does the outlining. If a petal needs a dark line to be seen, the ground is too pale. White on a pale grey or cream ground was tried in 2D and looked washed out.
+
+## The lens
+
+Out of focus, a lens spreads every point into an even disc. So blur is never a soft edge or a bell curve: draw the thing sharp, then average it over a disc, adding up light rather than stored colours. The disc's size follows from the distance (`APERTURE · |d − FOCUS| / d`). Things in the foreground are really in the foreground: they have their own flight near the camera and leave past the edge of the frame. They never land in view.
 
 ## Gusting: the breath
 
@@ -42,8 +48,8 @@ Below a breeze there are no sets, only a slow breathing of the steady wind.
 
 | render | scenes | its idea |
 |---|---|---|
-| Hanafubuki (3D) | 夜桜 Yozakura (opens here), 夕暮れ Yūgure, 花曇り Hanagumori | Petals lit warm by lanterns against indigo, glowing when backlit. Near petals out of focus, far ones lost in the dark. |
-| Hanafubuki 2D | 花曇り, 生成 Kinari, 墨 Sumi | A woodblock print on a grey spring day: white petals with crisp shapes on a cool, flat, grainy ground. |
+| Hanafubuki (3D) | 夜桜 Yozakura (opens here), 夕暮れ Yūgure, 花曇り Hanagumori | Petals lit warm against indigo, paper lanterns strung along the far bank. A few petals pass close to the lens, far ones are lost in the dark. |
+| Hanafubuki 2D | 墨 Sumi (opens here), 藍 Ai, 弁柄 Bengara | A woodblock print: crisp white petals, no outlines, on one deep, flat, grainy pigment. |
 | Hanafubuki Layers | 藍染 Aizome, 東雲 Shinonome | Cut washi: indigo-dyed paper planes, paler toward the back, with white paper petals and soft cast shadows. |
 | Hanafubuki Layers 3D | 東雲 Shinonome, 藍染 Aizome | The same planes at dawn, with 3D petals: translucent when the low sun is behind them. |
 | Hanafubuki Anime | 午後 Gogo (afternoon), 夕焼け Yūyake (sunset), 夜 Yoru (night) | Low sun, backlit petals with glowing rims, a sky with depth, and a branch that sheds in sets. |

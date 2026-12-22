@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hanafubuki</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../../shared/panel.css">
+</head>
+<body>
+<div class="rp-stage" id="stage" aria-label="Falling cherry blossom petals. Drag to blow wind, tap to make a whirl."></div>
+<div class="rp-glow" id="glow"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="../../shared/noise.js"></script>
+<script src="../../shared/glsl.js"></script>
+<script src="../../shared/wind.js"></script>
+<script src="../../shared/gpgpu.js"></script>
+<script src="../../shared/stage.js"></script>
+<script src="../../shared/panel.js"></script>
+<script>
+(() => {
+'use strict';
+const { rand } = RP.util;
+
+/* ------------------------------------------------------------------ */
+/* Config                                                              */
+/* ------------------------------------------------------------------ */
+const NARROW = Math.min(window.innerWidth, window.innerHeight) < 600;
+const SIZE = NARROW ? 128 : 256;          // state texture side; SIZE² petal slots
+const N = SIZE * SIZE;
+const BASE = NARROW ? 2600 : 6000;        // petals at intensity ≈ 0.5, density 100%
+const BOX = { W: 20, H: 11, Z0: -14, Z1: 9, M: 4 };
+const TRAIL_N = 128, TRAIL_LEN = 48;
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const PRESETS = [
+  { name: 'Still',    I: 0.02 },
+  { name: 'Calm',     I: 0.13 },
+  { name: 'Breeze',   I: 0.30 },
+  { name: 'Gusts',    I: 0.52 },
+  { name: 'Flurry',   I: 0.74 },
+  { name: 'Blizzard', I: 0.96 },
+];
+
+const SCENES = {
+  day: {
+    label: 'Day',
+    sky: 'linear-gradient(180deg, #9dbcd8 0%, #c9d8e6 38%, #f3e6e4 62%, #f3e6e4 100%)',
+    glow: 'radial-gradient(60% 45% at 78% 18%, rgba(255,248,235,0.55), rgba(255,248,235,0) 70%)',
+    fog: '#f3e6e4', ground: '#d8ccc3', groundB: '#c9b9b0',
+    light: [1.0, 0.97, 0.92], ambient: [0.62, 0.6, 0.66], lightDir: [0.45, 0.8, 0.35],
+    fogNear: 14, fogFar: 60,
+    u: { uPale: '#fff6f8', uPink: '#f1a6bf', uDeep: '#d9708f', uBack: [1.0, 0.72, 0.8], uTrail: '#b8607f', uEmit: 0 },
+  },
+  dusk: {
+    label: 'Dusk',
+    sky: 'linear-gradient(180deg, #3a4475 0%, #8a6f99 30%, #e3a19a 55%, #f4c39b 66%, #f4c39b 100%)',
+    glow: 'radial-gradient(55% 40% at 22% 62%, rgba(255,190,140,0.55), rgba(255,190,140,0) 70%)',
+    fog: '#f0b996', ground: '#7a5a5c', groundB: '#5e4448',
+    light: [1.0, 0.72, 0.52], ambient: [0.5, 0.42, 0.58], lightDir: [-0.7, 0.35, 0.3],
+    fogNear: 12, fogFar: 52,
+    u: { uPale: '#ffe9e4', uPink: '#f4a0b4', uDeep: '#cf5f82', uBack: [1.0, 0.6, 0.45], uTrail: '#fff0e6', uEmit: 0.05 },
+  },
+  night: {
+    label: 'Night',
+    sky: 'linear-gradient(180deg, #070b19 0%, #121a35 45%, #26304f 66%, #26304f 100%)',
+    glow: 'radial-gradient(28% 22% at 74% 16%, rgba(210,220,255,0.28), rgba(210,220,255,0) 70%)',
+    fog: '#26304f', ground: '#1b2033', groundB: '#141828',
+    light: [0.62, 0.68, 0.9], ambient: [0.22, 0.22, 0.34], lightDir: [0.4, 0.75, -0.3],
+    fogNear: 10, fogFar: 46,
+    u: { uPale: '#f6eef8', uPink: '#e7a2c0', uDeep: '#b76490', uBack: [0.55, 0.6, 0.95], uTrail: '#cdd6ff', uEmit: 0.2 },
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Stage + wind                                                        */
+/* ------------------------------------------------------------------ */
+const startI = REDUCED ? PRESETS[1].I : PRESETS[2].I;
+const wind = new RP.Wind({ W: BOX.W, H: BOX.H, Zext: 12, I: startI });
+let stage;
+try {
+  stage = new RP.Stage({ container: document.getElementById('stage'), glow: document.getElementById('glow'), scenes: SCENES, wind });
+} catch (err) {
+  document.body.insertAdjacentHTML('beforeend', `<p class="rp-error">${err.message} Try a recent Chrome, Safari or Firefox.</p>`);
+  return;
+}
+const U = stage.U;
+
+/* ------------------------------------------------------------------ */
+/* Particle state on the GPU                                           */
+/*   tPos: xyz, state  (-1 dead, 0 airborne, >0 seconds left resting)  */
+/*   tVel: velocity xyz, relative airflow (smoothed)                   */
+/*   tRot: flutter phase, tumble angle, heading, visible scale         */
+/*   tAux: bend, rest blend                                            */
+/* Traits (static): tTA fall, response, flutter freq, swing amplitude  */
+/*   tTB glide amp, base spin, spin gain, size; tTC tumble axis, tint; */
+/*   tTD yaw rate                                                      */
+/* ------------------------------------------------------------------ */
+const TA = new Float32Array(N * 4), TB = new Float32Array(N * 4), TC = new Float32Array(N * 4), TD = new Float32Array(N * 4);
+for (let i = 0; i < N; i++) {
+  const o = i * 4;
+  TA[o] = rand(0.55, 1.05); TA[o + 1] = rand(1.6, 4.2); TA[o + 2] = rand(1.6, 3.2); TA[o + 3] = rand(0.35, 0.85);
+  TB[o] = rand(0.25, 0.75); TB[o + 1] = rand(0.15, 1.1) * (Math.random() < 0.5 ? -1 : 1); TB[o + 2] = rand(0.5, 1.4); TB[o + 3] = rand(0.13, 0.23);
+  let ax = rand(-1, 1), ay = rand(-0.4, 0.4), az = rand(-1, 1); const n = Math.hypot(ax, ay, az) || 1;
+  TC[o] = ax / n; TC[o + 1] = ay / n; TC[o + 2] = az / n; TC[o + 3] = Math.pow(Math.random(), 1.3);
+  TD[o] = rand(-0.35, 0.35);
+}
+const initPos = new Float32Array(N * 4);
+for (let i = 0; i < N; i++) initPos[i * 4 + 3] = -1;
+
+const simUniforms = Object.assign({
+  tTA: { value: RP.GPGPU.dataTexture(TA, SIZE, SIZE) }, tTB: { value: RP.GPGPU.dataTexture(TB, SIZE, SIZE) },
+  tTC: { value: RP.GPGPU.dataTexture(TC, SIZE, SIZE) }, tTD: { value: RP.GPGPU.dataTexture(TD, SIZE, SIZE) },
+  uDt: { value: 0.016 }, uI: { value: startI }, uFrame: { value: 0 }, uAnywhere: { value: 1 },
+  uTexSize: { value: SIZE }, uTarget: { value: 0 },
+  uBoxX: { value: new THREE.Vector2(-BOX.W, BOX.W) }, uBoxZ: { value: new THREE.Vector2(BOX.Z0, BOX.Z1) }, uMargin: { value: BOX.M },
+}, wind.uniforms);
+
+const SIM = /* glsl */ `
+precision highp float; precision highp int;
+uniform sampler2D tPos, tVel, tRot, tAux, tTA, tTB, tTC, tTD;
+uniform float uDt, uI, uFrame, uAnywhere, uTexSize, uMargin;
+uniform int uTarget;
+uniform vec2 uBoxX, uBoxZ;
+in vec2 vUv;
+layout(location = 0) out vec4 oPos;
+layout(location = 1) out vec4 oVel;
+layout(location = 2) out vec4 oRot;
+layout(location = 3) out vec4 oAux;
+${RP.glsl.noise}
+${RP.glsl.wind}
+${RP.glsl.rng}
+
+void spawn(inout vec4 P, inout vec4 V, inout vec4 R, inout vec4 A, float fall, bool anywhere) {
+  P.w = 0.0;
+  R = vec4(rr(0.0, 6.283), rr(0.0, 6.283), rr(0.0, 6.283), anywhere ? 1.0 : 0.0);
+  A = vec4(0.0);
+  vec2 d = uDir;
+  if (anywhere) {
+    P.xyz = vec3(rr(uBoxX.x, uBoxX.y), rr(0.3, uH), rr(uBoxZ.x, uBoxZ.y));
+  } else if (rnd() < clamp((uBase - 0.8) / 5.0, 0.0, 0.88)) {
+    // enter through the upwind faces of the box
+    float x = rr(uBoxX.x, uBoxX.y), z = rr(uBoxZ.x, uBoxZ.y);
+    float tx = d.x > 1e-3 ? (x - uBoxX.x) / d.x : (d.x < -1e-3 ? (uBoxX.y - x) / -d.x : 1e9);
+    float tz = d.y > 1e-3 ? (z - uBoxZ.x) / d.y : (d.y < -1e-3 ? (uBoxZ.y - z) / -d.y : 1e9);
+    float t = min(tx, tz) + rr(0.5, 3.0);
+    P.xyz = vec3(x - d.x * t, rr(0.4, uH + 1.0), z - d.y * t);
+  } else {
+    float sh = min(uMargin - 0.5, uBase * 1.2);
+    P.xyz = vec3(rr(uBoxX.x, uBoxX.y) - d.x * sh, uH + rr(0.0, 2.0), rr(uBoxZ.x, uBoxZ.y) - d.y * sh);
+  }
+  vec3 w = windAt(P.xyz);
+  V = vec4(w.x, w.y - fall, w.z, 0.0);
+}
+
+void main() {
+  ivec2 pc = ivec2(gl_FragCoord.xy);
+  int idx = pc.y * int(uTexSize) + pc.x;
+  rs = uint(idx) * 1664525u + uint(mod(uFrame, 16777216.0)) * 1013904223u + 12345u;
+  rnd(); rnd();
+
+  vec4 P = texelFetch(tPos, pc, 0), V = texelFetch(tVel, pc, 0), R = texelFetch(tRot, pc, 0), A = texelFetch(tAux, pc, 0);
+  vec4 TA = texelFetch(tTA, pc, 0), TB = texelFetch(tTB, pc, 0), TC = texelFetch(tTC, pc, 0);
+  float yawR = texelFetch(tTD, pc, 0).x;
+  bool alive = idx < uTarget;
+  float dt = uDt;
+  float calm = 1.0 - 0.55 * uI;
+
+  if (P.w < -0.5) {
+    if (alive) {
+      bool any = uAnywhere > 0.5;
+      spawn(P, V, R, A, TA.x, any);
+      if (any && idx >= ${TRAIL_N} && rnd() < 0.18) { // opening frame: some already resting
+        P.y = 0.012; P.z = rr(uBoxZ.x, 6.0); P.w = rr(4.0, 24.0); V = vec4(0.0); A.y = 1.0;
+      }
+    }
+  } else if (P.w == 0.0) {
+    // ---------- airborne ----------
+    vec3 w = windAt(P.xyz);
+    float r = V.w;
+    R.x += dt * TA.z * (1.0 + 0.12 * r);           // flutter phase
+    R.z += dt * yawR * (1.0 + 0.3 * r);             // heading drift
+    float sn = sin(R.x), cs = cos(R.x);
+    vec3 glide = vec3(sin(R.z), 0.0, cos(R.z)) * TB.x * cs * calm;
+    float fall = TA.x * (0.7 + 0.6 * sn * sn);      // drops faster at the end of each swing
+    vec3 target = w + glide - vec3(0.0, fall, 0.0);
+    V.xyz += (target - V.xyz) * (1.0 - exp(-dt * TA.y));
+    P.xyz += V.xyz * dt;
+    V.w += (length(w - V.xyz) - V.w) * (1.0 - exp(-dt * 4.0));
+    R.y += dt * (TB.y * (0.4 + 0.6 * calm) + sign(TB.y) * V.w * TB.z * 1.3);
+    A.x += (clamp((V.w - 0.9) / 5.0, 0.0, 1.0) - A.x) * (1.0 - exp(-dt * 6.0));
+    A.y = 0.0;
+    R.w = min(1.0, R.w + dt * 1.6);
+
+    if (P.y < 0.01) {
+      P.y = 0.012 + rnd() * 0.01; P.w = rr(9.0, 24.0); V = vec4(0.0);
+    } else if (P.x < uBoxX.x - uMargin - 4.0 || P.x > uBoxX.y + uMargin + 4.0 ||
+               P.z < uBoxZ.x - uMargin - 4.0 || P.z > uBoxZ.y + uMargin || P.y > uH + 8.0) {
+      if (alive) spawn(P, V, R, A, TA.x, false); else { P.w = -1.0; R.w = 0.0; }
+    }
+  } else {
+    // ---------- resting on the ground ----------
+    vec3 w = windAt(vec3(P.x, 0.3, P.z));
+    float hs = length(w.xz);
+    const float lift = 2.6;
+    if (alive && hs > lift && rnd() < dt * (hs - lift) * 0.7) {
+      P.w = 0.0; P.y = 0.05;
+      V = vec4(w.x * 0.5, rr(1.2, 3.5), w.z * 0.5, 0.0);
+      R.y = rr(0.0, 6.283); A.y = 0.0;
+    } else {
+      if (hs > lift * 0.55) P.xz += w.xz * (hs - lift * 0.55) * 0.04 * dt; // skitter
+      P.w -= dt * (alive ? 1.0 : 4.0);
+      A.x *= exp(-dt * 6.0);
+      A.y += (1.0 - A.y) * (1.0 - exp(-dt * 10.0));
+      if (P.w < 1.5) R.w = max(0.0, P.w / 1.5);
+      if (P.w <= 0.0) {
+        if (alive) spawn(P, V, R, A, TA.x, false); else { P.w = -1.0; R.w = 0.0; }
+      }
+    }
+  }
+  oPos = P; oVel = V; oRot = R; oAux = A;
+}
+`;
+
+const sim = new RP.GPGPU(stage.renderer, SIZE, SIZE, ['tPos', 'tVel', 'tRot', 'tAux'], SIM, simUniforms,
+  [initPos, new Float32Array(N * 4), new Float32Array(N * 4), new Float32Array(N * 4)]);
+
+/* ------------------------------------------------------------------ */
+/* Petal mesh: broad notched tip, narrow claw (curled in the shader)   */
+/* ------------------------------------------------------------------ */
+function petalGeometry() {
+  const NU = 7, NV = 9, pos = [], uv = [], idx = [];
+  for (let j = 0; j <= NV; j++) {
+    const v = j / NV;
+    let w = Math.pow(Math.sin(Math.PI * 0.5 * Math.min(1, v / 0.72)), 0.85) * 0.44;
+    if (v > 0.72) w *= 1 - 0.32 * Math.pow((v - 0.72) / 0.28, 2);
+    w = Math.max(w, 0.035);
+    for (let i = 0; i <= NU; i++) {
+      const u = (i / NU) * 2 - 1;
+      const notch = 0.15 * Math.pow(1 - Math.abs(u), 1.6) * Math.pow(v, 10);
+      pos.push(u * w, v - notch - 0.5, 0);           // flat; the vertex shader curls it
+      uv.push(u, v);
+    }
+  }
+  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+    const a = j * (NU + 1) + i, b = a + 1, c = a + NU + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.InstancedBufferGeometry();
+  g.setIndex(idx);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aUV', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+const refOf = i => [((i % SIZE) + 0.5) / SIZE, (Math.floor(i / SIZE) + 0.5) / SIZE];
+const petalGeo = petalGeometry();
+const refs = new Float32Array(N * 2);
+for (let i = 0; i < N; i++) { const r = refOf(i); refs[i * 2] = r[0]; refs[i * 2 + 1] = r[1]; }
+petalGeo.setAttribute('aRef', new THREE.InstancedBufferAttribute(refs, 2));
+petalGeo.instanceCount = 0;
+
+const renderUniforms = Object.assign({
+  tPos: { value: null }, tRot: { value: null }, tAux: { value: null },
+  tTA: simUniforms.tTA, tTB: simUniforms.tTB, tTC: simUniforms.tTC,
+  uCalm: { value: 1 },
+  uHalfH: { value: 400 },   // drawing-buffer height / 2, for petal size in pixels
+}, U);
+
+const petalMat = new THREE.ShaderMaterial({
+  uniforms: renderUniforms,
+  side: THREE.DoubleSide,
+  transparent: true,       // only petals smaller than a couple of pixels fade; the rest stay opaque
+  premultipliedAlpha: true,
+  vertexShader: /* glsl */ `
+    attribute vec2 aUV;
+    attribute vec2 aRef;
+    uniform sampler2D tPos, tRot, tAux, tTA, tTB, tTC;
+    uniform float uCalm, uHalfH;
+    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth; varying float vPx; varying float vCover;
+    ${RP.glsl.quat}
+    void main() {
+      vec4 P = texture2D(tPos, aRef);
+      if (P.w < -0.5) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
+      vec4 R = texture2D(tRot, aRef), A = texture2D(tAux, aRef);
+      vec4 TA = texture2D(tTA, aRef), TB = texture2D(tTB, aRef), TC = texture2D(tTC, aRef);
+
+      // heading · pendulum swing · tumble · lie flat
+      const vec4 qB = vec4(-0.70710678, 0.0, 0.0, 0.70710678);
+      vec4 qH = qaxis(vec3(0.0, 1.0, 0.0), R.z);
+      vec4 qAir = qmul(qmul(qmul(qH, qaxis(vec3(1.0, 0.0, 0.0), TA.w * sin(R.x) * uCalm)), qaxis(TC.xyz, R.y)), qB);
+      vec4 qRest = qmul(qmul(qH, TC.w > 0.5 ? vec4(0.0, 0.0, 1.0, 0.0) : vec4(0.0, 0.0, 0.0, 1.0)), qB);
+      if (dot(qAir, qRest) < 0.0) qRest = -qRest;
+      vec4 q = normalize(mix(qAir, qRest, A.y));
+
+      // Curl, a height field over the flat petal (x across, s = 0 claw .. 1 tip):
+      //   z = cx·x² + cy·s² + tw·x·s
+      // cx cups it across, cy bends it along its length, tw twists it a little.
+      // Each petal has its own amounts; wind pressure (b) bends it along its
+      // length and opens the cup, but never flat, so it never vanishes edge-on.
+      // The normal is the height field's own, so light rolls across the curve.
+      float b = A.x;
+      float h1 = fract(sin(dot(aRef, vec2(127.1, 311.7))) * 43758.5453);
+      float h2 = fract(sin(dot(aRef, vec2(269.5, 183.3))) * 43758.5453);
+      float h3 = fract(sin(dot(aRef, vec2(419.2, 371.9))) * 43758.5453);
+      float cx = max(0.5 + 0.5 * h1 - 0.9 * b, 0.3);
+      float cy = 0.04 + 0.1 * h2 + 0.42 * b;
+      float tw = (h3 - 0.5) * 0.26;
+      vec3 p = position;
+      float s = p.y + 0.5;
+      p.z = cx * p.x * p.x + cy * s * s + tw * p.x * s - 0.06;
+      p.y -= b * 0.08 * s * s;
+      vec3 n = vec3(-(2.0 * cx * p.x + tw * s), -(2.0 * cy * s + tw * p.x), 1.0);
+
+      // a petal smaller than MINPX on screen is drawn at MINPX and faded to match,
+      // so far petals don't blink as they cross the pixel grid
+      const float MINPX = 2.5;
+      float zc = -(viewMatrix * vec4(P.xyz, 1.0)).z;
+      float px = TB.w * R.w * projectionMatrix[1][1] * uHalfH / max(zc, 0.1);
+      float grow = max(1.0, MINPX / max(px, 0.01));
+      vPx = px * grow; vCover = pow(1.0 / grow, 1.5);
+      vec3 wp = qrot(q, p * TB.w * R.w * grow) + P.xyz;
+      vN = qrot(q, n);
+      vV = cameraPosition - wp;
+      vUV = aUV; vTint = TC.w;
+      vec4 mv = viewMatrix * vec4(wp, 1.0);
+      vDepth = -mv.z;
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uLightDir, uLight, uAmbient, uPale, uPink, uDeep, uBack, uFog;
+    uniform float uFogNear, uFogFar, uEmit;
+    varying vec3 vN; varying vec3 vV; varying vec2 vUV; varying float vTint; varying float vDepth; varying float vPx; varying float vCover;
+    void main() {
+      vec3 n = normalize(vN);
+      if (!gl_FrontFacing) n = -n;
+      vec3 v = normalize(vV);
+      vec3 L = normalize(uLightDir);
+      // pale body, blush toward the claw and the notch, per-petal tint
+      float blush = 0.55 * (1.0 - smoothstep(0.0, 0.45, vUV.y)) + 0.35 * smoothstep(0.86, 1.0, vUV.y) * (1.0 - abs(vUV.x));
+      vec3 col = mix(mix(uPale, uPink, 0.25 + 0.6 * vTint), uDeep, blush * (0.5 + 0.5 * vTint));
+      // veins fade out where they'd be finer than about two pixels (they'd shimmer)
+      float vf = 22.0 / (0.3 + vUV.y);
+      float vein = 0.5 + 0.5 * cos(vUV.x * vf);
+      float vfade = 1.0 - smoothstep(0.08, 0.25, fwidth(vUV.x) * vf / 6.2832);
+      col *= 1.0 - 0.035 * vein * vfade * smoothstep(0.1, 0.6, vUV.y);
+      float ndl = dot(n, L);
+      float diff = max(ndl, 0.0) * 0.8 + 0.2;
+      float back = max(-ndl, 0.0) * (0.55 + 0.45 * max(dot(-v, L), 0.0));  // light through the petal
+      // the glint is broad on small petals, sharp only when there are pixels to hold it
+      float sharp = mix(6.0, 28.0, smoothstep(12.0, 60.0, vPx));
+      float sheen = pow(max(dot(n, normalize(L + v)), 0.0), sharp) * 0.18 * mix(0.5, 1.0, smoothstep(12.0, 60.0, vPx));
+      vec3 lit = col * (uAmbient + uLight * diff) + col * uBack * back * 0.85 + uLight * sheen + col * uEmit;
+      gl_FragColor = vec4(mix(lit, uFog, smoothstep(uFogNear, uFogFar, vDepth)) * vCover, vCover);
+    }`,
+});
+const petals = new THREE.Mesh(petalGeo, petalMat);
+petals.frustumCulled = false;
+stage.scene.add(petals);
+
+/* ------------------------------------------------------------------ */
+/* Wind lines: a ring buffer of recent positions for TRAIL_N petals     */
+/* ------------------------------------------------------------------ */
+const trailUniforms = {
+  tPosNow: { value: null }, tRotNow: { value: null }, uHead: { value: 0 }, uTexSize: { value: SIZE },
+};
+const trailSim = new RP.GPGPU(stage.renderer, TRAIL_LEN, TRAIL_N, ['tTrail'], /* glsl */ `
+  precision highp float; precision highp int;
+  uniform sampler2D tTrail, tPosNow, tRotNow; uniform float uHead, uTexSize;
+  in vec2 vUv;
+  layout(location = 0) out vec4 o;
+  void main() {
+    ivec2 pc = ivec2(gl_FragCoord.xy);   // x: time column, y: trail
+    if (pc.x == int(uHead)) {
+      int s = int(uTexSize);
+      ivec2 p = ivec2(pc.y % s, pc.y / s);
+      vec4 P = texelFetch(tPosNow, p, 0);
+      o = vec4(P.xyz, P.w < -0.5 ? 0.0 : texelFetch(tRotNow, p, 0).w);
+    } else o = texelFetch(tTrail, pc, 0);
+  }`, trailUniforms, [new Float32Array(TRAIL_LEN * TRAIL_N * 4)]);
+
+const lineGeo = new THREE.BufferGeometry();
+{
+  const segs = TRAIL_N * (TRAIL_LEN - 1);
+  const a = new Float32Array(segs * 2 * 3);
+  let o = 0;
+  for (let i = 0; i < TRAIL_N; i++) for (let k = 0; k < TRAIL_LEN - 1; k++) {
+    a[o++] = i; a[o++] = k; a[o++] = k + 1;
+    a[o++] = i; a[o++] = k + 1; a[o++] = k;
+  }
+  lineGeo.setAttribute('position', new THREE.BufferAttribute(a, 3)); // (trail, sample, other end)
+}
+const lineMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  uniforms: Object.assign({
+    tTrail: { value: null }, tPos: renderUniforms.tPos, tRot: renderUniforms.tRot,
+    uHead: { value: 0 }, uLen: { value: TRAIL_LEN }, uTrailN: { value: TRAIL_N }, uTexSize: { value: SIZE }, uOn: { value: 0 },
+  }, U),
+  vertexShader: /* glsl */ `
+    uniform sampler2D tTrail, tPos, tRot; uniform float uHead, uLen, uTrailN, uTexSize;
+    varying float vA; varying float vDepth;
+    vec4 sampleAt(float i, float k) {
+      if (k < 0.5) { // newest point is the live particle
+        vec2 uv = vec2((mod(i, uTexSize) + 0.5) / uTexSize, (floor(i / uTexSize) + 0.5) / uTexSize);
+        vec4 P = texture2D(tPos, uv);
+        return vec4(P.xyz, P.w < -0.5 ? 0.0 : texture2D(tRot, uv).w);
+      }
+      float col = mod(uHead - k + 1.0 + uLen, uLen);
+      return texture2D(tTrail, vec2((col + 0.5) / uLen, (i + 0.5) / uTrailN));
+    }
+    void main() {
+      vec4 a = sampleAt(position.x, position.y), b = sampleAt(position.x, position.z);
+      float jump = step(2.5, distance(a.xyz, b.xyz));      // respawned: don't draw the leap
+      vA = pow(1.0 - position.y / uLen, 1.6) * a.w * b.w * (1.0 - jump);
+      vec4 mv = viewMatrix * vec4(a.xyz, 1.0);
+      vDepth = -mv.z;
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uTrail; uniform float uFogNear, uFogFar, uOn;
+    varying float vA; varying float vDepth;
+    void main() { gl_FragColor = vec4(uTrail, vA * (1.0 - smoothstep(uFogNear, uFogFar, vDepth)) * 0.6 * uOn); }`,
+});
+const lines = new THREE.LineSegments(lineGeo, lineMat);
+lines.frustumCulled = false;
+lines.visible = false;
+stage.scene.add(lines);
+let linesOn = false, trailHead = 0, trailAcc = 0;
+
+/* ------------------------------------------------------------------ */
+/* Controls and loop                                                   */
+/* ------------------------------------------------------------------ */
+let density = 1, drawCount = 0, frameNo = 0;
+const targetCount = () => Math.min(N, Math.max(TRAIL_N + 16, Math.round(BASE * density * (0.25 + 1.75 * Math.pow(wind.I, 1.3)))));
+
+const panel = new RP.Panel({
+  title: 'Hanafubuki', jp: '花吹雪', presets: PRESETS, stage, wind, back: '../../../../index.html#appendix',
+  density: { min: 0.25, max: NARROW ? 3 : 5, step: 0.05, value: 1, label: 'Petals' },
+  onDensity: v => { density = v; },
+  onLines: on => { linesOn = on; },
+});
+// opens at dusk with the wind wandering on its own
+stage.applyScene('dusk', true);
+panel.setDrift(true);
+
+function bindTextures() {
+  const [pos, , rot, aux] = sim.textures;
+  renderUniforms.tPos.value = pos; renderUniforms.tRot.value = rot; renderUniforms.tAux.value = aux;
+}
+
+stage.start(dt => {
+  wind.step(dt);
+  const target = targetCount();
+  simUniforms.uDt.value = dt;
+  simUniforms.uI.value = wind.I;
+  simUniforms.uFrame.value = ++frameNo;
+  simUniforms.uTarget.value = target;
+  sim.step();
+  simUniforms.uAnywhere.value = 0;
+  bindTextures();
+  // slots above the target finish their flight before they stop drawing
+  drawCount = Math.max(target, Math.round(drawCount - (drawCount - target) * Math.min(1, dt * 0.05)));
+  petalGeo.instanceCount = drawCount;
+  renderUniforms.uCalm.value = 1 - 0.55 * wind.I;
+  renderUniforms.uHalfH.value = stage.renderer.domElement.height / 2;
+
+  trailAcc += dt;
+  if (trailAcc >= 1 / 24) {
+    trailAcc = 0;
+    trailHead = (trailHead + 1) % TRAIL_LEN;
+    trailUniforms.tPosNow.value = renderUniforms.tPos.value;
+    trailUniforms.tRotNow.value = renderUniforms.tRot.value;
+    trailUniforms.uHead.value = trailHead;
+    trailSim.step();
+  }
+  lineMat.uniforms.tTrail.value = trailSim.textures[0];
+  lineMat.uniforms.uHead.value = trailHead;
+  lineMat.uniforms.uOn.value += ((linesOn ? 1 : 0) - lineMat.uniforms.uOn.value) * (1 - Math.exp(-dt * 4));
+  lines.visible = lineMat.uniforms.uOn.value > 0.01;
+
+  panel.tick(dt);
+});
+
+// for tools/measure.js
+window.__render = { get count() { return drawCount; }, wind, stage, panel };
+})();
+</script>
+</body>
+</html>
