@@ -10,7 +10,7 @@
   const RP = (window.RP = window.RP || {});
 
   RP.Lanterns = class Lanterns {
-    constructor(stage, wind) {
+    constructor(stage, wind, lens = RP.Lens) {        // lens: { FOCUS, APERTURE }, if the render has its own
       this.wind = wind;
       const lamps = [], cords = [];
       {
@@ -56,7 +56,7 @@
             mv.xy += hang + vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a));
             vP = position.xy * HALO;            // in half-heights
             // the lens: disc radius in screen heights, turned into half-heights here
-            float disc = ${RP.Lens.APERTURE} * abs(d - ${RP.Lens.FOCUS}.0) / d;
+            float disc = ${lens.APERTURE.toFixed(5)} * abs(d - ${lens.FOCUS.toFixed(2)}) / d;
             vSoft = disc * 2.0 * d / projectionMatrix[1][1] / hh;
             vGlow = aLamp.y * (0.95 + 0.05 * sin(uTime * 2.3 + aLamp.z * 7.0) * sin(uTime * 5.1 + aLamp.z));
             vFar = smoothstep(30.0, 75.0, d);

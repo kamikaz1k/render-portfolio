@@ -11,6 +11,7 @@ Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that 
 | [Hanafubuki Anime](renders/hanafubuki-anime/) | A painted afternoon: low sun, backlit petals, a branch that sheds in sets | Done |
 | [Autumn Leaves](renders/autumn-leaves/) | Maple, ginkgo and zelkova as falling plates: they flutter, tumble or spin | Done |
 | [Snowfall](renders/snowfall/) | Snow that traces the wind, from still air to a blizzard, past paper lanterns | Done |
+| [Snow Crystals](renders/snow-crystals/) | Snowfall close to: crystals grown on the GPU at load, lit as clear ice | Done |
 | Fish | A flocking school in moving water | Planned |
 
 No build step. Open any `index.html` straight from disk, or serve the folder.
@@ -34,6 +35,7 @@ shared/
   stage2d.js            RP.Stage2D: the Canvas 2D counterpart (world mapping, eased palettes, same gestures)
   petal2d.js            RP.curlPetal: draws a 2D petal flat through curled (cupped edges, hollow, folded tip)
   lens.js               RP.Lens: blur as a lens does it, and things passing close to the camera
+  snowcrystal.js        RP.SnowCrystals: grows a sheet of snow crystals on the GPU
   lanterns.js           RP.Lanterns: paper lanterns strung along the far bank
   panel.js, panel.css   RP.Panel: the wind control card
 tools/
@@ -127,3 +129,7 @@ Petals, leaves and snow share `RP.Wind`, its breath and its streamers. What diff
 **Leaves** (`renders/autumn-leaves`) are integrated as plates, three substeps a frame. Air resists them about five times harder face-on than edge-on, so a tilted leaf slides. The push acts ahead of the middle and turns it broadside again. Traits per species then pick a flutter, a tumble or a spin. `window.__render.stepPlate` is a CPU copy of the same step, used for the foreground leaves and for checking the falls. **Change both together.** Measured in still air: flutterers rock about 38° off level and almost never flip; tumblers turn over about 3 times a second and drift 0.3 m/s; spinners make about 0.75 turns a second. With edge-on drag at a twentieth instead of a fifth, all of them knife-dived.
 
 **Snow** (`renders/snowfall`) is a particle that relaxes to the air's velocity less its sinking speed. A dot out of focus has an exact form (a disc, fainter as it is wider), and so does that disc smeared along its path, so every flake gets the lens and a 1/60 s shutter in its own shader, with no extra pass.
+
+## Growing snow crystals
+
+`RP.SnowCrystals` runs Reiter's 2005 growth model on a hexagonal grid: water vapour spreads out, and any cell touching ice freezes. Branching and six-fold symmetry come out of that; neither is drawn. The damp of the air (`gamma`) varies over each crystal's life on its own random history, which is why no two match. Sixteen grow side by side in one float texture, 16 steps a frame, for about 1.3 to 1.7 seconds (M1 Max), then are baked once into a mipmapped sheet of coverage, slope and thickness. After that a flake in focus costs one texture read, a softly blurred one seven, and most of the snow none. `?seed=7` on the page grows the same sheet again.

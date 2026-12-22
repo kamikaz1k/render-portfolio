@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Snow Crystals</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../../shared/panel.css">
+</head>
+<body>
+<div class="rp-stage" id="stage" aria-label="Snow crystals drifting close by, with blurred lanterns behind. Drag to blow wind, tap to make a whirl."></div>
+<div class="rp-glow" id="glow"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="../../shared/noise.js"></script>
+<script src="../../shared/glsl.js"></script>
+<script src="../../shared/wind.js"></script>
+<script src="../../shared/gpgpu.js"></script>
+<script src="../../shared/stage.js"></script>
+<script src="../../shared/lens.js"></script>
+<script src="../../shared/lanterns.js"></script>
+<script src="../../shared/snowcrystal.js"></script>
+<script src="../../shared/panel.js"></script>
+<script>
+/* Snow Crystals. Snowfall's flight and wind (see that file for both), looked at close to.
+
+   The crystals are grown, not drawn: RP.SnowCrystals grows a sheet of them on the GPU while
+   the page opens, different every time, then each flake wears one. What it wears is a height
+   field, so it is lit as clear ice: nearly invisible face-on, bright along its ridges and
+   edges, with a flash when a face mirrors a light. The lens is focused a few steps away, so
+   only the crystals about there are sharp. Everything else is soft, lanterns included. */
+(() => {
+'use strict';
+const { rand } = RP.util;
+
+/* ------------------------------------------------------------------ */
+/* Config                                                              */
+/* ------------------------------------------------------------------ */
+const NARROW = Math.min(window.innerWidth, window.innerHeight) < 600;
+const SIZE = NARROW ? 96 : 192;          // state texture side; SIZE² flakes at most
+const N = SIZE * SIZE;
+const BASE = NARROW ? 3000 : 8000;       // flakes at intensity ≈ 0.5, density 100%
+// the box comes right up to the camera (z = 15), so the foreground is simply the snow that is near
+const BOX = { W: 14, H: 9, Z0: -14, Z1: 14.0, M: 3 };
+const LENS = { FOCUS: 4.6, APERTURE: 0.0040 };
+const SEED = +(new URLSearchParams(location.search).get('seed')) || undefined;    // ?seed=7 grows the same sheet again
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const PRESETS = [
+  { name: 'Still',    I: 0.02 },
+  { name: 'Calm',     I: 0.13 },
+  { name: 'Breeze',   I: 0.30 },
+  { name: 'Gusts',    I: 0.52 },
+  { name: 'Flurry',   I: 0.74 },
+  { name: 'Blizzard', I: 0.96 },
+];
+
+/* Scenes (AESTHETIC.md): snow is the lightest thing there is, so every sky is deep. No white-out. */
+const SCENES = {
+  yoru: {
+    label: '雪夜 Night',
+    sky: 'linear-gradient(180deg, #060a18 0%, #0d1731 30%, #182750 52%, #2b335c 64%, #2b335c 100%)',
+    glow: 'radial-gradient(75% 13% at 50% 63%, rgba(255,150,90,0.16), rgba(255,150,90,0) 72%)',
+    fog: '#2b335c', ground: '#7482ab', groundB: '#3f4c7c',
+    light: [0.86, 0.91, 1.0], ambient: [0.3, 0.36, 0.55], lightDir: [-0.4, 0.8, 0.3],
+    fogNear: 12, fogFar: 62,
+    u: { uFlake: '#e9eefc', uGlint: '#ffe2b8', uLamp: 1 },
+  },
+  aoi: {
+    label: '青の刻 Blue hour',
+    sky: 'linear-gradient(180deg, #14294d 0%, #27477a 34%, #48699b 54%, #6f86b0 64%, #6f86b0 100%)',
+    glow: 'radial-gradient(60% 24% at 30% 62%, rgba(255,205,185,0.26), rgba(255,205,185,0) 72%)',
+    fog: '#6f86b0', ground: '#a9bbd9', groundB: '#6880ab',
+    light: [0.95, 0.97, 1.0], ambient: [0.45, 0.52, 0.7], lightDir: [-0.5, 0.6, -0.3],
+    fogNear: 12, fogFar: 58,
+    u: { uFlake: '#f6f9ff', uGlint: '#ffffff', uLamp: 0 },
+  },
+  yuyake: {
+    label: '夕雪 Dusk',
+    sky: 'linear-gradient(180deg, #1e2347 0%, #433c69 32%, #7d5a7d 50%, #c17f7c 60%, #d08f80 64%, #d08f80 100%)',
+    glow: 'radial-gradient(40% 26% at 70% 62%, rgba(255,205,160,0.5), rgba(255,180,140,0) 72%)',
+    fog: '#d08f80', ground: '#a88fae', groundB: '#66587f',
+    light: [1.0, 0.86, 0.8], ambient: [0.5, 0.44, 0.6], lightDir: [0.6, 0.3, -0.7],
+    fogNear: 13, fogFar: 60,
+    u: { uFlake: '#fff4ef', uGlint: '#ffd9b8', uLamp: 0 },
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Stage + wind                                                        */
+/* ------------------------------------------------------------------ */
+const startI = REDUCED ? PRESETS[1].I : PRESETS[2].I;
+const wind = new RP.Wind({ W: BOX.W, H: BOX.H, Zext: 14, I: startI });
+let stage;
+try {
+  stage = new RP.Stage({ container: document.getElementById('stage'), glow: document.getElementById('glow'), scenes: SCENES, wind, ground: false });
+} catch (err) {
+  document.body.insertAdjacentHTML('beforeend', `<p class="rp-error">${err.message} Try a recent Chrome, Safari or Firefox.</p>`);
+  return;
+}
+
+/* ------------------------------------------------------------------ */
+/* State on the GPU                                                    */
+/*   tPos: xyz, state (-1 waiting, 0 falling, >0 seconds left of        */
+/*         skipping or sinking into the snow)                          */
+/*   tVel: velocity, visible scale                                     */
+/* Traits: tTA sinking speed (m/s), 1 / response time, slip (m/s),      */
+/*   slip rate (Hz); tTB size (m), which crystal, phase, its own number */
+/* ------------------------------------------------------------------ */
+const TA = new Float32Array(N * 4), TB = new Float32Array(N * 4);
+for (let i = 0; i < N; i++) {
+  const r = Math.random(), o = i * 4, sink = rand(0.35, 0.8);
+  // a few large ones among many small; drawn several times life size, or none would show its shape
+  TA.set([sink, 9.8 / sink * rand(0.8, 1.2), rand(0.1, 0.3), rand(0.3, 0.8)], o);
+  TB.set([0.03 + 0.2 * r * r * r * r, Math.floor(Math.random() * 16), rand(0, 6.283), Math.random()], o);
+}
+const initPos = new Float32Array(N * 4);
+for (let i = 0; i < N; i++) initPos[i * 4 + 3] = -1;
+
+const simUniforms = Object.assign({
+  tTA: { value: RP.GPGPU.dataTexture(TA, SIZE, SIZE) }, tTB: { value: RP.GPGPU.dataTexture(TB, SIZE, SIZE) },
+  uDt: { value: 0.016 }, uTime: { value: 0 }, uFrame: { value: 0 }, uAnywhere: { value: 1 }, uTexSize: { value: SIZE }, uTarget: { value: 0 },
+  uSpawn: { value: 4 }, uRibbon: { value: 0 }, uSrc: { value: new THREE.Vector3(0.6, 0, 0.15) },
+  uBoxX: { value: new THREE.Vector2(-BOX.W, BOX.W) }, uBoxZ: { value: new THREE.Vector2(BOX.Z0, BOX.Z1) }, uMargin: { value: BOX.M },
+}, wind.uniforms);
+
+const SIM = /* glsl */ `
+precision highp float; precision highp int;
+uniform sampler2D tPos, tVel, tTA, tTB;
+uniform float uDt, uTime, uFrame, uAnywhere, uTexSize, uMargin, uSpawn, uRibbon;
+uniform vec3 uSrc;   // the thick of this squall: height 0..1, depth -1..1, spread
+uniform int uTarget;
+uniform vec2 uBoxX, uBoxZ;
+in vec2 vUv;
+layout(location = 0) out vec4 oPos;
+layout(location = 1) out vec4 oVel;
+${RP.glsl.noise}
+${RP.glsl.wind}
+${RP.glsl.rng}
+float gauss() { return (rnd() + rnd() + rnd() - 1.5) * 2.0; }
+
+void spawn(inout vec4 P, inout vec4 V, float sink, bool anywhere) {
+  P.w = 0.0;
+  vec2 d = uDir;
+  float x = rr(uBoxX.x, uBoxX.y), z = rr(uBoxZ.x, uBoxZ.y);
+  if (anywhere) P.xyz = vec3(x, rr(0.1, uH + 2.0), z);
+  else {
+    // It comes from the sky, not off a branch: down through the top, and in through the upwind
+    // face, each as often as the air brings it. A squall is a thicker band of the same snow.
+    float across = uBase * 0.8 * uH, down = sink * (abs(d.x) * (uBoxX.y - uBoxX.x) + abs(d.y) * (uBoxZ.y - uBoxZ.x));
+    if (rnd() < across / (across + down)) {
+      bool band = rnd() < uRibbon;
+      if (band) z = clamp(mix(uBoxZ.x, uBoxZ.y, 0.5 + 0.5 * uSrc.y) + gauss() * uSrc.z * (uBoxZ.y - uBoxZ.x), uBoxZ.x, uBoxZ.y);
+      float tx = d.x > 1e-3 ? (x - uBoxX.x) / d.x : (d.x < -1e-3 ? (uBoxX.y - x) / -d.x : 1e9);
+      float tz = d.y > 1e-3 ? (z - uBoxZ.x) / d.y : (d.y < -1e-3 ? (uBoxZ.y - z) / -d.y : 1e9);
+      float t = min(tx, tz) + rr(0.2, 2.5);
+      float y = band ? clamp(uSrc.x * uH + gauss() * uSrc.z * 1.6 * uH, 0.1, uH + 2.0) : rr(0.1, uH + 2.0);
+      P.xyz = vec3(x - d.x * t, y, z - d.y * t);
+    } else P.xyz = vec3(x, uH + rr(0.5, 3.0), z);
+  }
+  V = vec4(windAt(P.xyz) - vec3(0.0, sink, 0.0), anywhere ? 1.0 : 0.0);
+}
+
+void main() {
+  ivec2 pc = ivec2(gl_FragCoord.xy);
+  int idx = pc.y * int(uTexSize) + pc.x;
+  rs = uint(idx) * 1664525u + uint(mod(uFrame, 16777216.0)) * 1013904223u + 12345u;
+  rnd(); rnd();
+  vec4 P = texelFetch(tPos, pc, 0), V = texelFetch(tVel, pc, 0), A = texelFetch(tTA, pc, 0), B = texelFetch(tTB, pc, 0);
+  bool alive = idx < uTarget;
+  float dt = uDt;
+
+  if (P.w < -0.5) {
+    if (alive && (uAnywhere > 0.5 || rnd() < 1.0 - exp(-dt * uSpawn))) spawn(P, V, A.x, uAnywhere > 0.5);
+  } else {
+    vec3 w = windAt(P.xyz);
+    float ph = 6.2832 * A.w * uTime + B.z;
+    // the air's own velocity, less its sinking, plus a slip from side to side as it sheds eddies
+    vec3 goal = w + vec3(cos(ph), 0.0, sin(ph * 0.83 + B.z)) * A.z - vec3(0.0, A.x * (0.85 + 0.3 * sin(ph * 2.0) * sin(ph * 2.0)), 0.0);
+    if (P.w == 0.0) {
+      V.xyz += (goal - V.xyz) * (1.0 - exp(-dt * A.y));
+      P.xyz += V.xyz * dt;
+      V.w = min(1.0, V.w + dt * 1.8);
+      if (P.y < 0.03) {
+        P.y = 0.03;
+        float hs = length(w.xz);
+        // over about 3 m/s at the surface it skips on, a hand's height up at most; else it is snow now
+        if (hs > 2.6 && rnd() < 0.75) { P.w = rr(0.8, 3.0); V.xyz = vec3(w.x * 0.7, rr(0.3, 0.55 + 0.12 * hs), w.z * 0.7); }
+        else { P.w = 0.35; V.xyz = vec3(0.0); }
+      }
+    } else {
+      P.w -= dt;
+      if (length(V.xz) > 0.2) {             // saltation: thrown up, carried, dropped, thrown up again
+        V.xz += (w.xz * 0.85 - V.xz) * (1.0 - exp(-dt * 5.0));
+        V.y -= 5.0 * dt;
+        P.xyz += V.xyz * dt;
+        if (P.y < 0.03) { P.y = 0.03; V.y = length(w.xz) > 2.2 ? abs(V.y) * rr(0.5, 1.05) : 0.0; if (V.y == 0.0) { V.xz = vec2(0.0); P.w = min(P.w, 0.35); } }
+      }
+      V.w = min(V.w, clamp(P.w / 0.35, 0.0, 1.0));
+      if (P.w <= 0.0) { P.w = -1.0; V.w = 0.0; }
+    }
+    if (P.x < uBoxX.x - uMargin - 3.0 || P.x > uBoxX.y + uMargin + 3.0 || P.z < uBoxZ.x - uMargin - 3.0 || P.z > uBoxZ.y + 0.6 || P.y > uH + 6.0) {
+      P.w = -1.0; V.w = 0.0;
+    }
+    if (!alive && P.w == 0.0 && rnd() < dt * 0.3) { P.w = -1.0; V.w = 0.0; }
+  }
+  oPos = P; oVel = V;
+}
+`;
+const sim = new RP.GPGPU(stage.renderer, SIZE, SIZE, ['tPos', 'tVel'], SIM, simUniforms, [initPos, new Float32Array(N * 4)]);
+
+/* ------------------------------------------------------------------ */
+/* Drawing: one quad per flake, facing us. The flake's own plane is found  */
+/* in it by undoing its tilt, so one quad serves a sharp crystal at any    */
+/* angle, a lens disc, and a streak. In focus it is one read of the sheet; */
+/* out of focus, seven spread over the lens's disc, from a coarser level;  */
+/* far out of focus, none: a plain disc.                                   */
+/* ------------------------------------------------------------------ */
+const crystals = new RP.SnowCrystals(stage.renderer, { seed: SEED, steps: NARROW ? 8 : 16, tile: NARROW ? 256 : 512 });
+const geo = new THREE.InstancedBufferGeometry();
+geo.setIndex([0, 1, 2, 2, 1, 3]);
+geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
+{
+  const refs = new Float32Array(N * 2);
+  for (let i = 0; i < N; i++) { refs[i * 2] = ((i % SIZE) + 0.5) / SIZE; refs[i * 2 + 1] = (Math.floor(i / SIZE) + 0.5) / SIZE; }
+  geo.setAttribute('aRef', new THREE.InstancedBufferAttribute(refs, 2));
+}
+geo.instanceCount = 0;
+const drawUniforms = Object.assign({
+  tPos: { value: null }, tVel: { value: null }, tTA: simUniforms.tTA, tTB: simUniforms.tTB,
+  uRes: { value: new THREE.Vector2(1, 1) }, uTime: simUniforms.uTime, tSheet: { value: crystals.texture }, uReady: { value: 0 },
+}, stage.U);
+const flakes = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+  uniforms: drawUniforms, transparent: true, premultipliedAlpha: true, depthWrite: false,
+  vertexShader: /* glsl */ `
+    attribute vec2 aRef;
+    uniform sampler2D tPos, tVel, tTA, tTB;
+    uniform vec2 uRes; uniform float uTime, uFogNear, uFogFar, uLamp;
+    varying vec2 vP; varying float vR, vLens, vDisc, vLen, vAlpha, vFog, vWarm, vFlash; varying mat3 vM; varying vec4 vInv; varying vec2 vTile;
+    void main() {
+      vec4 P = texture2D(tPos, aRef);
+      if (P.w < -0.5) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
+      vec4 V = texture2D(tVel, aRef), A = texture2D(tTA, aRef), B = texture2D(tTB, aRef);
+      vec4 mv = viewMatrix * vec4(P.xyz, 1.0);
+      float d = -mv.z;
+      if (d < 0.9) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
+      vec4 c = projectionMatrix * mv;
+      float k = projectionMatrix[1][1] * uRes.y * 0.5 / d;
+      float r = B.x * V.w * k;
+      float R = ${LENS.APERTURE} * abs(d - ${LENS.FOCUS}) / d * uRes.y;
+      float draw = max(sqrt(r * r * 0.7 + R * R), 1.1);
+      vec2 vs = (viewMatrix * vec4(V.xyz, 0.0)).xy * k / 90.0;
+      float len = length(vs) * 0.5;
+      vec2 dir = len > 0.3 ? vs / (len * 2.0) : vec2(0.0, 1.0);
+
+      // how it lies: turned its own way, rocking, and turning slowly in its plane
+      float n = B.w, ph = 6.2832 * A.w * uTime + B.z;
+      float az = B.z * 5.0 + 0.5 * sin(ph * 0.31), el = mix(0.12, 1.15, fract(n * 7.13)) + 0.28 * sin(ph * 0.6), sp = B.z * 3.0 + uTime * (n - 0.5) * 0.9;
+      vec3 nz = vec3(sin(el) * cos(az), sin(el) * sin(az), cos(el));
+      vec3 ax = normalize(cross(vec3(0.0, 1.0, 0.13), nz)), ay = cross(nz, ax);
+      vec3 u = ax * cos(sp) + ay * sin(sp), v = -ax * sin(sp) + ay * cos(sp);
+      vM = mat3(u, v, nz);                                   // its axes, as we see them
+      float det = u.x * v.y - u.y * v.x; det = max(abs(det), 0.16) * (det < 0.0 ? -1.0 : 1.0);
+      vInv = vec4(v.y, -u.y, -v.x, u.x) / det;              // screen to its own plane
+      vTile = vec2(mod(B.y, 4.0), floor(B.y / 4.0));
+      // a flat face is a mirror: now and then it lines up with a light
+      vFlash = pow(max(dot(nz, normalize(vec3(0.35 * sin(B.z * 9.0), 0.45, 1.0))), 0.0), 260.0);
+
+      vAlpha = min(1.0, r * r * 0.75 / (draw * draw)) * smoothstep(0.9, 1.8, d);
+      vec2 q = position.xy * vec2(max(draw, r + R) + 1.5, max(draw, r + R) + len + 1.5);
+      // vP in screen directions (y up) for the crystal; the disc needs only its length along dir
+      vP = vec2(dir.y, -dir.x) * q.x + dir * q.y;
+      vR = r; vLens = R; vDisc = draw; vLen = len;
+      vFog = smoothstep(uFogNear, uFogFar, d);
+      vWarm = uLamp * exp(-pow((P.z + 19.0) / 6.0, 2.0)) * exp(-pow((P.y - 3.6) / 2.4, 2.0));
+      c.xy += vP / uRes * 2.0 * c.w;
+      c.z -= 0.003 * c.w;
+      gl_Position = c;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tSheet;
+    uniform vec3 uFlake, uGlint, uFog, uLightDir; uniform float uLamp, uReady;
+    varying vec2 vP; varying float vR, vLens, vDisc, vLen, vAlpha, vFog, vWarm, vFlash; varying mat3 vM; varying vec4 vInv; varying vec2 vTile;
+    vec4 sheet(vec2 px, float lod) {
+      vec2 p = vec2(dot(vInv.xz, px), dot(vInv.yw, px)) / max(vR, 1.0);      // in its own plane, -1..1
+      if (max(abs(p.x), abs(p.y)) > 0.99) return vec4(0.0, 0.5, 0.5, 0.0);
+      return textureLod(tSheet, (vTile + p * 0.5 + 0.5) * 0.25, lod);
+    }
+    void main() {
+      float soft = vLens / max(vR, 1.0);
+      float show = uReady * smoothstep(3.5, 7.0, vR) * (1.0 - smoothstep(0.45, 0.95, soft)) * (1.0 - smoothstep(0.35, 0.9, vLen / max(vR, 1.0)));
+      vec3 c = mix(uFlake, uFog, vFog * 0.8); c = mix(c, uGlint, min(vWarm, 1.0) * 0.75);
+      vec4 o = vec4(0.0);
+      if (show < 1.0) {
+        float rim = vDisc * mix(0.85, 0.28, smoothstep(3.0, 16.0, vDisc)) + 0.8;
+        float a = (1.0 - smoothstep(vDisc + 0.8 - rim, vDisc + 0.8, length(vP))) * vAlpha * (1.0 - 0.55 * vFog) * 0.85;
+        o = vec4(c * a, a) * (1.0 - show);
+      }
+      if (show > 0.0) {
+        float texel = ${NARROW ? 256 : 512}.0 / (2.0 * vR);
+        vec4 s;
+        if (vLens < 1.2) s = sheet(vP, log2(max(texel, 1.0)));
+        else {
+          s = vec4(0.0); float lod = log2(max(texel * vLens * 0.7, 1.0));
+          for (int i = 0; i < 7; i++) { float a = float(i) * 2.39996, q = sqrt((float(i) + 0.5) / 7.0) * vLens; s += sheet(vP + q * vec2(cos(a), sin(a)), lod); }
+          s /= 7.0;
+        }
+        vec2 g = (s.gb - 0.5) * 2.0;
+        float slope = length(g), cover = s.r;
+        vec3 n = normalize(vM * normalize(vec3(-g * 1.7, 1.0)));
+        if (n.z < 0.0) n = -n;
+        float edge = smoothstep(0.06, 0.55, slope);
+        // clear ice: the sky's light along ridges and edges, the moon's in glints, the lanterns' bent through from behind
+        vec3 L = normalize(vec3(uLightDir.xy, abs(uLightDir.z) + 0.35));
+        float fine = smoothstep(9.0, 30.0, vR);       // too small to hold its ridges: keep the light even, or it sparkles like noise
+        float spec = fine * pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 26.0);
+        float through = pow(clamp(1.0 - abs(n.z), 0.0, 1.0), 1.4);
+        vec3 ice = uFlake * (0.74 + 0.22 * s.a) + uFlake * edge * mix(0.1, 0.3, fine) + uFlake * spec * 0.7;
+        ice += uGlint * vec3(1.0, 0.66, 0.36) * through * fine * 0.6 * uLamp * edge * clamp(0.6 - 0.8 * n.y, 0.0, 1.0);
+        ice += uFlake * vFlash * 1.6;
+        float a = cover * clamp(0.26 + 0.2 * s.a + edge * 0.5 + 0.2 * (1.0 - fine) + spec * 0.4 + vFlash * 0.6, 0.0, 1.0) * (1.0 - 0.5 * vFog);
+        o += vec4(min(ice, vec3(1.25)) * a, a) * show;
+      }
+      gl_FragColor = o;
+    }`,
+}));
+flakes.frustumCulled = false;
+flakes.renderOrder = 1;
+stage.scene.add(flakes);
+
+/* ------------------------------------------------------------------ */
+/* The ground: lying snow, with drifts, and loose snow snaking over it  */
+/* ------------------------------------------------------------------ */
+const groundUniforms = Object.assign({ uDrift: { value: new THREE.Vector2() }, uBlow: { value: 0 }, uWindDir: { value: new THREE.Vector2(1, 0) }, uTime: simUniforms.uTime }, stage.U);
+{
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShaderMaterial({
+    uniforms: groundUniforms,
+    vertexShader: `varying vec3 vW; varying float vD; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mv = viewMatrix * w; vD = -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uGround, uGroundB, uFog, uLightDir, uGlint, uFlake; uniform vec2 uDrift, uWindDir; uniform float uFogNear, uFogFar, uBlow, uLamp, uTime;
+      varying vec3 vW; varying float vD;
+      float h(vec2 p) { p = fract(p * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13); }
+      float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      float lie(vec2 p) { return vn(p * 0.16) * 1.1 + vn(p * vec2(0.4, 0.75) + 9.0) * 0.4 + vn(p * vec2(1.1, 2.3) + 3.0) * 0.1; }
+      void main() {
+        vec2 p = vW.xz; float e = 0.12 + vD * 0.012, y0 = lie(p);
+        vec3 n = normalize(vec3(-(lie(p + vec2(e, 0.0)) - y0) / e * 0.55, 1.0, -(lie(p + vec2(0.0, e)) - y0) / e * 0.55));
+        float l = clamp(dot(n, normalize(uLightDir)) * 0.75 + 0.25, 0.0, 1.0);
+        vec3 c = mix(uGroundB, uGround, smoothstep(0.35, 1.0, l));
+        // snow streaming over the surface, long along the wind
+        vec2 al = uWindDir, q = p - uDrift; q = vec2(dot(q, al), dot(q, vec2(-al.y, al.x)));
+        float s = vn(vec2(q.x * 0.22, q.y * 1.5 + 0.8 * vn(q * 0.25))) * vn(vec2(q.x * 0.5 + 7.0, q.y * 3.4));
+        c = mix(c, uFlake, smoothstep(0.24, 0.62, s) * uBlow * 0.36);
+        // lamplight lying on the snow under the lanterns
+        c += uGlint * vec3(1.0, 0.72, 0.42) * uLamp * 0.34 * exp(-pow((p.y + 18.0) / 7.0, 2.0)) * (0.65 + 0.35 * l);
+        // here and there a crystal catches the light
+        vec2 g = floor(p * 22.0); float t = h(g + 0.5), dot1 = length(fract(p * 22.0) - 0.5);
+        c += uFlake * step(0.996, t) * (1.0 - smoothstep(0.1, 0.5, dot1)) * pow(0.5 + 0.5 * sin(uTime * 1.3 + t * 9000.0), 6.0) * (1.0 - smoothstep(9.0, 17.0, vD)) * 0.7;
+        gl_FragColor = vec4(mix(c, uFog, smoothstep(uFogNear * 0.7, uFogFar * 0.9, vD)), 1.0);
+      }`,
+  }));
+  m.rotation.x = -Math.PI / 2;
+  m.renderOrder = -3;
+  stage.scene.add(m);
+}
+const lanterns = new RP.Lanterns(stage, wind, LENS);
+
+/* ------------------------------------------------------------------ */
+/* Controls and loop                                                   */
+/* ------------------------------------------------------------------ */
+let density = 1, drawCount = 0, frameNo = 0, time = 0;
+const targetCount = () => Math.min(N, Math.round(BASE * density * (0.35 + 2.3 * Math.pow(wind.I, 1.4))));
+const panel = new RP.Panel({
+  title: 'Snow Crystals', jp: '雪華', presets: PRESETS, stage, wind, back: '../../index.html',
+  density: { min: 0.25, max: NARROW ? 2 : 3, step: 0.05, value: 1, label: 'Crystals' },
+  onDensity: v => { density = v; },
+});
+document.documentElement.dataset.theme = 'dark';
+stage.applyScene('yoru', true);
+panel.setDrift(true);
+
+stage.start(dt => {
+  wind.step(dt);
+  time = (time + dt) % 3600;
+  const target = targetCount(), S = simUniforms, el = stage.renderer.domElement;
+  S.uDt.value = dt; S.uTime.value = time; S.uFrame.value = ++frameNo; S.uTarget.value = target;
+  // it doesn't stop snowing in a lull, it only thins: the sky lets go of snow, not the gust
+  S.uSpawn.value = 0.5 + 2.2 * wind.shed;
+  S.uRibbon.value = wind.ribbon * 0.5;
+  S.uSrc.value.set(wind.source.y * 0.8, wind.source.z, wind.source.spread * 1.6);
+  sim.step();
+  S.uAnywhere.value = 0;
+  [drawUniforms.tPos.value, drawUniforms.tVel.value] = sim.textures;
+  drawCount = Math.max(target, Math.round(drawCount - (drawCount - target) * Math.min(1, dt * 0.15)));
+  geo.instanceCount = drawCount;
+  drawUniforms.uRes.value.set(el.width, el.height);
+
+  const near = wind.windAt(0, 0.3, 4, [0, 0, 0]), hs = Math.hypot(near[0], near[2]);
+  const G = groundUniforms;
+  G.uDrift.value.x += near[0] * dt * 0.8; G.uDrift.value.y += near[2] * dt * 0.8;
+  G.uWindDir.value.set(wind.dirX, wind.dirZ);
+  G.uBlow.value += (RP.util.smooth(1.8, 6, hs) - G.uBlow.value) * (1 - Math.exp(-dt * 1.5));
+  lanterns.step(dt);
+  // the crystals grow in the first second or two; the flakes are plain discs until then
+  if (!crystals.ready) crystals.step();
+  else drawUniforms.uReady.value += (1 - drawUniforms.uReady.value) * (1 - Math.exp(-dt * 2));
+  panel.tick(dt);
+});
+
+// for tools/measure.js
+window.__render = { get count() { return drawCount; }, crystals, wind, stage, panel };
+})();
+</script>
+</body>
+</html>
