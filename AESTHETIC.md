@@ -1,6 +1,6 @@
 # Hana no fubuki: the house look
 
-All five renders share one point of view. This page says what it is and why, so a new render (or a change to an old one) can be checked against it.
+All the renders share one point of view. This page says what it is and why, so a new render (or a change to an old one) can be checked against it.
 
 ## What was wrong before
 
@@ -44,7 +44,7 @@ Below a breeze there are no sets, only a slow breathing of the steady wind.
 
 `wind.pressure` (0 to 1) tells a render how hard the current set is blowing, for looks: streaks, branch sway, bloom.
 
-## The five renders
+## The renders
 
 | render | scenes | its idea |
 |---|---|---|
@@ -53,3 +53,5 @@ Below a breeze there are no sets, only a slow breathing of the steady wind.
 | Hanafubuki Layers | 藍染 Aizome, 東雲 Shinonome | Cut washi: indigo-dyed paper planes, paler toward the back, with white paper petals and soft cast shadows. |
 | Hanafubuki Layers 3D | 東雲 Shinonome, 藍染 Aizome | The same planes at dawn, with 3D petals: translucent when the low sun is behind them. |
 | Hanafubuki Anime | 午後 Gogo (afternoon), 夕焼け Yūyake (sunset), 夜 Yoru (night) | Low sun, backlit petals with glowing rims, a sky with depth, and a branch that sheds in sets. |
+| Autumn Leaves | 夕 Low sun (opens here), 夜 Night, 朝霧 Mist | Here the leaves carry the colour, so the ground is cool and dark. Red and gold glow where light comes through them. |
+| Snowfall | 雪夜 Night (opens here), 青の刻 Blue hour, 夕雪 Dusk | Snow is the lightest thing there is, so every sky is deep. It turns amber as it passes the lanterns. |

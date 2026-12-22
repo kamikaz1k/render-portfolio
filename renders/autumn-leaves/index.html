@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Autumn Leaves</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../../shared/panel.css">
+</head>
+<body>
+<div class="rp-stage" id="stage" aria-label="Maple, ginkgo and zelkova leaves gliding, rocking and spinning down in the wind. Drag to blow wind, tap to make a whirl."></div>
+<div class="rp-glow" id="glow"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="../../shared/noise.js"></script>
+<script src="../../shared/glsl.js"></script>
+<script src="../../shared/wind.js"></script>
+<script src="../../shared/gpgpu.js"></script>
+<script src="../../shared/stage.js"></script>
+<script src="../../shared/lens.js"></script>
+<script src="../../shared/lanterns.js"></script>
+<script src="../../shared/panel.js"></script>
+<script>
+/* Autumn Leaves. The petals' wind, but not the petals' flight.
+
+   A petal follows the air and its turning is only for show. A leaf is a plate with weight.
+   Air resists it hard face-on and only a fifth as much edge-on, so whichever way it tilts, it slides:
+   that one fact (two drag coefficients instead of one) gives the swoops and glides. The push
+   acts ahead of its middle and turns it broadside again; it overshoots, and rocks. Which of
+   the three classic falls a leaf settles into depends on its shape and stalk:
+     flutter  rocks from side to side, gliding out at the end of each swing
+     tumble   turns over and over about its length, drifting steadily one way
+     spin     stalk down, tilted, turning about the vertical like a maple key
+   Being heavy it answers a gust late, keeps going after it, and on the ground it skitters
+   and cartwheels before it flies. */
+(() => {
+'use strict';
+const { rand } = RP.util;
+
+/* ------------------------------------------------------------------ */
+/* Config                                                              */
+/* ------------------------------------------------------------------ */
+const NARROW = Math.min(window.innerWidth, window.innerHeight) < 600;
+const SIZE = NARROW ? 64 : 128;           // state texture side; SIZE² leaf slots
+const N = SIZE * SIZE;
+const BASE = NARROW ? 1000 : 2800;         // leaves at intensity ≈ 0.5, density 100%
+const BOX = { W: 20, H: 11, Z0: -14, Z1: 9, M: 4 };
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const PRESETS = [
+  { name: 'Still',  I: 0.02 },
+  { name: 'Calm',   I: 0.13 },
+  { name: 'Breeze', I: 0.30 },
+  { name: 'Gusts',  I: 0.52 },
+  { name: 'Flurry', I: 0.74 },
+  { name: 'Gale',   I: 0.96 },
+];
+
+/* Scenes (AESTHETIC.md): here the leaves carry the colour, so the ground stays cool and dark
+   and never competes. uBack is the light a leaf lets through, which is where the red glows. */
+const SCENES = {
+  kure: {
+    label: '夕 Low sun',
+    sky: 'linear-gradient(180deg, #0f1d29 0%, #1c3540 26%, #3f5550 44%, #96794f 57%, #cf924c 64%, #cf924c 100%)',
+    glow: 'radial-gradient(38% 34% at 70% 60%, rgba(255,214,140,0.55), rgba(255,180,90,0) 72%)',
+    fog: '#cf924c', ground: '#3b352a', groundB: '#262820',
+    light: [1.15, 0.86, 0.56], ambient: [0.36, 0.42, 0.46], lightDir: [0.5, 0.24, -0.8],
+    fogNear: 15, fogFar: 62,
+    u: { uBack: [1.7, 1.15, 0.7], uRim: [1.0, 0.75, 0.45], uLamp: 0, dark: 1 },
+  },
+  yoru: {
+    label: '夜 Night',
+    sky: 'linear-gradient(180deg, #070b16 0%, #0d1826 30%, #15283a 52%, #22303f 64%, #22303f 100%)',
+    glow: 'radial-gradient(75% 13% at 50% 63%, rgba(255,150,90,0.14), rgba(255,150,90,0) 72%)',
+    fog: '#22303f', ground: '#1c2229', groundB: '#11161c',
+    light: [1.3, 0.98, 0.7], ambient: [0.2, 0.24, 0.36], lightDir: [0.3, 0.15, 1.0],
+    fogNear: 10, fogFar: 44,
+    u: { uBack: [1.2, 0.75, 0.42], uRim: [0.4, 0.46, 0.7], uLamp: 1, dark: 1 },
+  },
+  asagiri: {
+    label: '朝霧 Mist',
+    sky: 'linear-gradient(180deg, #34444a 0%, #4d5f62 30%, #6f807d 52%, #8b9890 64%, #8b9890 100%)',
+    glow: 'radial-gradient(70% 40% at 40% 12%, rgba(235,240,225,0.14), rgba(235,240,225,0) 70%)',
+    fog: '#8b9890', ground: '#4a4f45', groundB: '#383d37',
+    light: [0.72, 0.74, 0.7], ambient: [0.56, 0.59, 0.6], lightDir: [-0.3, 1.0, -0.25],
+    fogNear: 9, fogFar: 40,
+    u: { uBack: [0.9, 0.85, 0.72], uRim: [0.3, 0.33, 0.32], uLamp: 0, dark: 1 },
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Stage + wind                                                        */
+/* ------------------------------------------------------------------ */
+const startI = REDUCED ? PRESETS[1].I : PRESETS[2].I;
+const wind = new RP.Wind({ W: BOX.W, H: BOX.H, Zext: 12, I: startI });
+let stage;
+try {
+  stage = new RP.Stage({ container: document.getElementById('stage'), glow: document.getElementById('glow'), scenes: SCENES, wind });
+} catch (err) {
+  document.body.insertAdjacentHTML('beforeend', `<p class="rp-error">${err.message} Try a recent Chrome, Safari or Firefox.</p>`);
+  return;
+}
+
+/* ------------------------------------------------------------------ */
+/* The leaves: three trees, each a plate with its own way of falling    */
+/*   vt     terminal speed lying flat to the fall, m/s                  */
+/*   edge   how much it resists edge-on, as a share of face-on (nearer   */
+/*          0 and it knife-dives and flips; nearer 1 and it only sinks)  */
+/*   falls  how often it flutters, tumbles, spins                       */
+/* ------------------------------------------------------------------ */
+const KINDS = [
+  { name: 'momiji',  vt: [1.15, 1.6], edge: 0.20, size: 0.34, falls: [0.45, 0.10, 0.45] },   // broad, long stalk: spins
+  { name: 'ginkgo',  vt: [1.35, 1.9], edge: 0.16, size: 0.29, falls: [0.70, 0.12, 0.18] },   // thick fan: rocks and swoops
+  { name: 'zelkova', vt: [1.0, 1.5],  edge: 0.20, size: 0.26, falls: [0.30, 0.62, 0.08] },   // small and narrow: rolls over
+];
+/** One leaf's fixed traits, as four vec4s. The GPU sim and the foreground leaves share them. */
+function traits(k) {
+  const K = KINDS[k], vt = rand(...K.vt), r = Math.random(), sgn = Math.random() < 0.5 ? -1 : 1;
+  const fall = r < K.falls[0] ? 0 : r < K.falls[0] + K.falls[1] ? 1 : 2;
+  return {
+    // face-on drag (m/s² per (m/s)²: g / vt²), edge share, righting torque, rocking rate (Hz)
+    A: [9.8 / (vt * vt), K.edge * rand(0.8, 1.3), rand(16, 26), rand(0.75, 1.35)],
+    // how hard it rocks, rolls, spins, and how far the stalk weighs it down
+    B: fall === 0 ? [rand(0.35, 1.0), 0, sgn * rand(0, 1.2), rand(0, 0.6)]
+      : fall === 1 ? [0.12, sgn * rand(13, 20), 0, 0]
+      : [0.1, 0, sgn * rand(26, 48), rand(1.1, 1.9)],
+    // size, colour 0..1, cup across, bend along
+    C: [K.size * Math.exp(rand(-0.34, 0.3)), Math.random(), rand(-0.1, 0.55), rand(-0.12, 0.42)],
+    // phase, waviness of the margin, unused
+    D: [rand(0, 6.283), rand(0.02, 0.09), 0, 0],
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* State on the GPU                                                    */
+/*   tPos: xyz, state (-1 waiting, 0 airborne, >0 seconds left lying)  */
+/*   tVel: velocity, visible scale                                     */
+/*   tRot: orientation quaternion (leaf lies in xy, tip +y, face +z)   */
+/*   tSpin: angular velocity (world), how settled it is on the ground  */
+/* ------------------------------------------------------------------ */
+const TA = new Float32Array(N * 4), TB = new Float32Array(N * 4), TC = new Float32Array(N * 4), TD = new Float32Array(N * 4);
+for (let i = 0; i < N; i++) {
+  const t = traits(i % 3), o = i * 4;
+  TA.set(t.A, o); TB.set(t.B, o); TC.set(t.C, o); TD.set(t.D, o);
+}
+const initPos = new Float32Array(N * 4), initRot = new Float32Array(N * 4);
+for (let i = 0; i < N; i++) { initPos[i * 4 + 3] = -1; initRot[i * 4 + 3] = 1; }
+
+const simUniforms = Object.assign({
+  tTA: { value: RP.GPGPU.dataTexture(TA, SIZE, SIZE) }, tTB: { value: RP.GPGPU.dataTexture(TB, SIZE, SIZE) },
+  tTC: { value: RP.GPGPU.dataTexture(TC, SIZE, SIZE) }, tTD: { value: RP.GPGPU.dataTexture(TD, SIZE, SIZE) },
+  uDt: { value: 0.016 }, uTime: { value: 0 }, uFrame: { value: 0 }, uAnywhere: { value: 1 }, uTexSize: { value: SIZE }, uTarget: { value: 0 },
+  uSpawn: { value: 4 }, uRibbon: { value: 0 }, uSrc: { value: new THREE.Vector3(0.6, 0, 0.15) },
+  uBoxX: { value: new THREE.Vector2(-BOX.W, BOX.W) }, uBoxZ: { value: new THREE.Vector2(BOX.Z0, BOX.Z1) }, uMargin: { value: BOX.M },
+}, wind.uniforms);
+
+const SIM = /* glsl */ `
+precision highp float; precision highp int;
+uniform sampler2D tPos, tVel, tRot, tSpin, tTA, tTB, tTC, tTD;
+uniform float uDt, uTime, uFrame, uAnywhere, uTexSize, uMargin, uSpawn, uRibbon;
+uniform vec3 uSrc;   // where this set's leaves come loose: height 0..1, depth -1..1, spread
+uniform int uTarget;
+uniform vec2 uBoxX, uBoxZ;
+in vec2 vUv;
+layout(location = 0) out vec4 oPos;
+layout(location = 1) out vec4 oVel;
+layout(location = 2) out vec4 oRot;
+layout(location = 3) out vec4 oSpin;
+${RP.glsl.noise}
+${RP.glsl.wind}
+${RP.glsl.rng}
+${RP.glsl.quat}
+float gauss() { return (rnd() + rnd() + rnd() - 1.5) * 2.0; }
+vec3 dirR() { vec3 v = vec3(gauss(), gauss(), gauss()); return v / max(length(v), 1e-3); }
+
+void spawn(inout vec4 P, inout vec4 V, inout vec4 Q, inout vec4 S, bool anywhere) {
+  P.w = 0.0;
+  // it lets go lying more or less flat, however it is turned
+  Q = qmul(qaxis(vec3(0.0, 1.0, 0.0), rr(0.0, 6.283)), qaxis(vec3(1.0, 0.0, 0.0), -1.5708 + rr(-0.6, 0.6)));
+  S = vec4(dirR() * 1.5, 0.0);
+  vec2 d = uDir;
+  if (anywhere) {
+    P.xyz = vec3(rr(uBoxX.x, uBoxX.y), rr(0.3, uH), rr(uBoxZ.x, uBoxZ.y));
+  } else if (rnd() < uRibbon || rnd() < clamp((uBase - 0.8) / 5.0, 0.0, 0.88)) {
+    // through the upwind faces; in a set, many as one streamer from the branch the gust is shaking
+    float x = rr(uBoxX.x, uBoxX.y), z = rr(uBoxZ.x, uBoxZ.y);
+    bool rib = rnd() < uRibbon;
+    if (rib) z = clamp(mix(uBoxZ.x, uBoxZ.y, 0.5 + 0.5 * uSrc.y) + gauss() * uSrc.z * (uBoxZ.y - uBoxZ.x) * 0.5, uBoxZ.x, uBoxZ.y);
+    float tx = d.x > 1e-3 ? (x - uBoxX.x) / d.x : (d.x < -1e-3 ? (uBoxX.y - x) / -d.x : 1e9);
+    float tz = d.y > 1e-3 ? (z - uBoxZ.x) / d.y : (d.y < -1e-3 ? (uBoxZ.y - z) / -d.y : 1e9);
+    float t = min(tx, tz) + rr(0.5, 3.0);
+    // heavier than petals, they come from higher up
+    float y = rib ? clamp((0.25 + 0.75 * uSrc.x) * uH + gauss() * uSrc.z * uH, 0.6, uH + 2.0) : uH * sqrt(rnd()) + 1.0;
+    P.xyz = vec3(x - d.x * t, y, z - d.y * t);
+  } else {
+    float sh = min(uMargin - 0.5, uBase * 1.2);
+    P.xyz = vec3(rr(uBoxX.x, uBoxX.y) - d.x * sh, uH + rr(0.0, 2.0), rr(uBoxZ.x, uBoxZ.y) - d.y * sh);
+  }
+  V = vec4(windAt(P.xyz) * 0.6 - vec3(0.0, 0.5, 0.0), anywhere ? 1.0 : 0.0);
+}
+
+void main() {
+  ivec2 pc = ivec2(gl_FragCoord.xy);
+  int idx = pc.y * int(uTexSize) + pc.x;
+  rs = uint(idx) * 1664525u + uint(mod(uFrame, 16777216.0)) * 1013904223u + 12345u;
+  rnd(); rnd();
+  vec4 P = texelFetch(tPos, pc, 0), V = texelFetch(tVel, pc, 0), Q = texelFetch(tRot, pc, 0), S = texelFetch(tSpin, pc, 0);
+  vec4 A = texelFetch(tTA, pc, 0), B = texelFetch(tTB, pc, 0), D = texelFetch(tTD, pc, 0);
+  bool alive = idx < uTarget;
+  float dt = uDt;
+
+  if (P.w < -0.5) {
+    if (alive && (uAnywhere > 0.5 || rnd() < 1.0 - exp(-dt * uSpawn))) {
+      bool any = uAnywhere > 0.5;
+      spawn(P, V, Q, S, any);
+      if (any && rnd() < 0.42) {            // opening frame: the ground already has some
+        P.y = rr(0.02, 0.05); P.w = rr(2.0, 32.0); V.xyz = vec3(0.0); S = vec4(0.0, 0.0, 0.0, 1.0);
+        Q = qmul(qaxis(vec3(0.0, 1.0, 0.0), rr(0.0, 6.283)), qaxis(vec3(1.0, 0.0, 0.0), rnd() < 0.5 ? -1.5708 : 1.5708));
+      }
+    }
+  } else if (P.w == 0.0) {
+    // ---------- airborne: a plate in moving air ----------
+    vec3 w = windAt(P.xyz);
+    const int STEPS = 3;                    // it turns fast; one step a frame would ring
+    float h = dt / float(STEPS);
+    for (int k = 0; k < STEPS; k++) {
+      vec3 n = qrot(Q, vec3(0.0, 0.0, 1.0)), along = qrot(Q, vec3(0.0, 1.0, 0.0));
+      vec3 u = V.xyz - w;
+      u.y -= 9.8 * h;
+      float sp = length(u), un = dot(u, n);
+      vec3 ut = u - n * un;
+      // face-on drag stops it, edge-on drag far less: this is what makes it glide
+      un /= 1.0 + A.x * sp * h;
+      ut /= 1.0 + A.x * A.y * sp * h;
+      u = n * un + ut;
+      V.xyz = w + u;
+      // the push acts ahead of the middle and turns the leaf broadside to it; it overshoots
+      float q = sp * sp / (1.0 + 0.12 * sp * sp);
+      vec3 T = A.z * un * cross(n, ut) / (1.0 + 0.12 * sp * sp);
+      // eddies shed from side to side rock it; uneven shape rolls it; a twist in the blade spins it
+      T += along * q * (A.z * 0.36 * B.x * sin(6.2832 * A.w * uTime + D.x) + B.y);
+      T += n * B.z * un * sp / (1.0 + 0.12 * sp * sp);
+      // the stalk hangs: that end sinks, so a spinning leaf goes down tilted, stalk first
+      T += cross(along, vec3(0.0, 1.0, 0.0)) * B.w * min(q, 4.0);
+      S.xyz = (S.xyz + T * h) / (1.0 + h * (1.3 + 0.7 * sp + 0.22 * length(S.xyz)));
+      float om = length(S.xyz);
+      if (om > 18.0) { S.xyz *= 18.0 / om; om = 18.0; }
+      if (om > 1e-4) Q = normalize(qmul(qaxis(S.xyz / om, om * h), Q));
+      P.xyz += V.xyz * h;
+    }
+    S.w = 0.0;
+    V.w = min(1.0, V.w + dt * 1.6);
+    if (P.y < 0.03) {
+      P.y = rr(0.02, 0.05); P.w = rr(9.0, 32.0); V.y = 0.0;
+    } else if (P.x < uBoxX.x - uMargin - 4.0 || P.x > uBoxX.y + uMargin + 4.0 ||
+               P.z < uBoxZ.x - uMargin - 4.0 || P.z > uBoxZ.y + uMargin || P.y > uH + 8.0) {
+      P.w = -1.0; V.w = 0.0;                // waits to come loose again
+    }
+  } else {
+    // ---------- on the ground ----------
+    vec3 w = windAt(vec3(P.x, 0.25, P.z));
+    float hs = length(w.xz);
+    // slides to a stop, and settles flat on whichever side is nearer
+    P.xz += V.xz * dt; V.xyz *= exp(-dt * 5.0);
+    vec3 n = qrot(Q, vec3(0.0, 0.0, 1.0));
+    vec3 ax = cross(n, vec3(0.0, n.y < 0.0 ? -1.0 : 1.0, 0.0));
+    float s = length(ax);
+    if (s > 1e-3) Q = normalize(qmul(qaxis(ax / s, asin(min(s, 1.0)) * (1.0 - exp(-dt * 9.0))), Q));
+    S.w += (1.0 - S.w) * (1.0 - exp(-dt * 6.0)); S.xyz = vec3(0.0);
+    // a leaf needs more wind than a petal to leave the ground, and mostly it only hops and
+    // cartwheels a little way downwind before it lands again
+    const float lift = 3.2;
+    if (alive && hs > lift && rnd() < dt * (hs - lift) * 0.55) {
+      bool fly = rnd() < 0.18;
+      P.w = 0.0; P.y = 0.12;
+      V.xyz = vec3(w.x * 0.45, fly ? rr(2.0, 4.0) : rr(0.5, 1.5), w.z * 0.45);
+      S = vec4(cross(vec3(0.0, 1.0, 0.0), normalize(vec3(w.x, 0.0, w.z) + 1e-4)) * rr(5.0, 11.0) + dirR() * 2.0, 0.0);
+    } else {
+      P.w -= dt * (alive ? 1.0 : 4.0);
+      if (P.w < 1.5) V.w = max(0.0, P.w / 1.5);
+      if (P.w <= 0.0) { P.w = -1.0; V.w = 0.0; }
+    }
+  }
+  oPos = P; oVel = V; oRot = Q; oSpin = S;
+}
+`;
+const zero = () => new Float32Array(N * 4);
+const sim = new RP.GPGPU(stage.renderer, SIZE, SIZE, ['tPos', 'tVel', 'tRot', 'tSpin'], SIM, simUniforms, [initPos, zero(), initRot, zero()]);
+
+/* ------------------------------------------------------------------ */
+/* Leaf outlines. Each is seen from where the stalk joins, as a radius  */
+/* by angle (0 = tip), so one fan of triangles fills it.                */
+/* ------------------------------------------------------------------ */
+const DEG = Math.PI / 180;
+/** How far a ray at angle d from a pointed lobe's axis goes before it leaves the lobe. */
+function lobe(d, len, wide, widest) {
+  d = Math.abs(d);
+  if (d < 1e-4) return len;
+  if (d > 80 * DEG) return 0;
+  let best = 0;
+  for (let i = 1; i <= 60; i++) {
+    const r = len * i / 60, t = r * Math.cos(d) / len;
+    if (r * Math.sin(d) <= wide * len * Math.pow(Math.sin(Math.PI * Math.pow(t, widest)), 0.9)) best = r;
+  }
+  return best;
+}
+const MAPLE = [[0, 1, 0.135], [38, 0.93, 0.13], [76, 0.74, 0.14], [122, 0.42, 0.17]];   // angle, length, width
+const OUTLINES = [
+  // momiji: seven narrow lobes cut nearly to the stalk, saw-edged
+  a => {
+    let r = 0.2;
+    for (const [d, len, w] of MAPLE) r = Math.max(r, lobe(Math.abs(a) - d * DEG, len, w, 0.8));
+    return r * (1 - 0.05 * ((Math.abs(a) * 26) % 1));
+  },
+  // ginkgo: an open fan with a wavy edge and one notch
+  a => {
+    const e = Math.abs(a), side = 66 * DEG;
+    if (e > side) return Math.max(0.03, 0.86 * Math.exp(-(e - side) * 16));
+    return (0.86 + 0.05 * Math.cos(e * 2.2) + 0.018 * Math.sin(a * 21) + 0.01 * Math.sin(a * 47)) * (1 - 0.42 * Math.exp(-Math.pow(e / 0.055, 2)));
+  },
+  // zelkova: a pointed oval with a toothed edge
+  a => Math.max(0.03, lobe(a, 1, 0.22, 0.78) * (1 - 0.045 * ((Math.abs(a) * 17) % 1))),
+];
+function leafGeometry(k) {
+  const pos = [], ring = [], idx = [], M = [150, 96, 72][k], f = OUTLINES[k];
+  // more rays where the outline is far from the stalk, so the points of the lobes are kept
+  const cum = [0]; const F = 2400;
+  for (let i = 0; i < F; i++) { const a = (i + 0.5) / F * 2 * Math.PI - Math.PI, a2 = a + 2 * Math.PI / F; cum.push(cum[i] + Math.hypot(f(a) * 2 * Math.PI / F, f(a2) - f(a)) + 0.0004); }
+  const angles = []; let c = 0;
+  for (let j = 0; j < M; j++) { const want = cum[F] * j / M; while (cum[c + 1] < want) c++; angles.push(c / F * 2 * Math.PI - Math.PI); }
+  if (k === 0) for (const [d] of MAPLE) for (const s of [1, -1]) angles.push(s * d * DEG);
+  else angles.push(0);
+  angles.sort((a, b) => a - b);
+  const R = [0.34, 0.7, 1], n = angles.length;
+  pos.push(0, 0, 0); ring.push(0);
+  for (const r of R) for (const a of angles) { const l = f(a) * r; pos.push(Math.sin(a) * l, Math.cos(a) * l, 0); ring.push(r); }
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    idx.push(0, 1 + i, 1 + j);
+    for (let q = 0; q < R.length - 1; q++) { const a = 1 + q * n + i, b = 1 + q * n + j, c2 = a + n, d = b + n; idx.push(a, c2, b, b, c2, d); }
+  }
+  // the stalk: a tapering strip, marked by ring = -1
+  const len = [0.55, 0.5, 0.14][k], w0 = 0.011, s = pos.length / 3;
+  for (let i = 0; i <= 4; i++) { const t = i / 4, x = 0.09 * len * t * t; for (const e of [-1, 1]) { pos.push(x + e * w0 * (1 + 0.8 * t), -len * t, 0); ring.push(-1); } }
+  for (let i = 0; i < 4; i++) { const a = s + i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const g = new THREE.InstancedBufferGeometry();
+  g.setIndex(idx);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aRing', new THREE.Float32BufferAttribute(ring, 1));
+  return g;
+}
+
+const renderUniforms = Object.assign({
+  tPos: { value: null }, tVel: { value: null }, tRot: { value: null },
+  tTC: simUniforms.tTC, tTD: simUniforms.tTD, uHalfH: { value: 400 },
+}, stage.U);
+
+const leafVS = lens => /* glsl */ `
+    attribute float aRing; attribute vec2 aRef;
+    uniform sampler2D tPos, tVel, tRot, tTC, tTD;
+    uniform float uHalfH;
+    varying vec3 vN, vV; varying vec2 vP; varying float vRing, vHue, vDepth, vCover, vPx, vSeed;
+    ${lens ? RP.Lens.Near.VERTEX_DECL : ''}
+    ${RP.glsl.quat}
+    void main() {
+      vec4 P = texture2D(tPos, aRef);
+      if (P.w < -0.5) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
+      vec4 q = texture2D(tRot, aRef), C = texture2D(tTC, aRef), D = texture2D(tTD, aRef);
+      float scale = C.x * texture2D(tVel, aRef).w;
+      // dry leaves curl: a cup across, a bend along, and a margin that waves
+      vec2 p = position.xy;
+      float an = atan(p.x, p.y + 1e-5), wave = max(aRing, 0.0); wave *= wave * wave * D.y;
+      float z = C.z * p.x * p.x + C.w * p.y * p.y + wave * sin(an * 5.0 + D.x);
+      vec3 n = normalize(vec3(-2.0 * C.z * p.x - wave * 1.6 * cos(an * 5.0 + D.x), -2.0 * C.w * p.y, 1.0));
+      vec3 lp = vec3(p.x, p.y - 0.38, z - 0.05);       // it turns about its middle, not its stalk
+      float zc = -(viewMatrix * vec4(P.xyz, 1.0)).z;
+      float px = scale * projectionMatrix[1][1] * uHalfH / max(zc, 0.1);
+      float grow = max(1.0, 3.0 / max(px, 0.01));      // never under 3 px: drawn at 3 and faded to match
+      vPx = px * grow; vCover = pow(1.0 / grow, 1.5);
+      vec3 wp = qrot(q, lp * scale * grow) + P.xyz;
+      if (P.w > 0.0) wp.y = max(wp.y, 0.004);          // curled edges rest on the ground, not in it
+      vN = qrot(q, n); vV = cameraPosition - wp; vP = p; vRing = aRing; vHue = C.y; vSeed = D.x;
+      vec4 mv = viewMatrix * vec4(wp, 1.0);
+      vDepth = -mv.z;
+      gl_Position = projectionMatrix * mv;
+      ${lens ? RP.Lens.Near.VERTEX_END : ''}
+    }`;
+
+const leafFS = kind => /* glsl */ `
+    #define KIND ${kind}
+    uniform vec3 uLightDir, uLight, uAmbient, uBack, uRim, uFog;
+    uniform float uFogNear, uFogFar;
+    varying vec3 vN, vV; varying vec2 vP; varying float vRing, vHue, vDepth, vCover, vPx, vSeed;
+    vec3 ramp(float t, vec3 a, vec3 b, vec3 c, vec3 d) {
+      t = clamp(t, 0.0, 1.0) * 3.0;
+      return t < 1.0 ? mix(a, b, t) : t < 2.0 ? mix(b, c, t - 1.0) : mix(c, d, t - 2.0);
+    }
+    float line(float d, float w, float aa) { return 1.0 - smoothstep(w, w + aa, d); }
+    void main() {
+      vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+      vec3 v = normalize(vV), L = normalize(uLightDir);
+      float r = length(vP), an = atan(vP.x, vP.y + 1e-5), aa = max(fwidth(vP.x) + fwidth(vP.y), 1e-4);
+      // colour turns from the margin in; what is left of the summer stays along the veins
+      float t = vHue + (max(vRing, 0.0) - 0.55) * 0.3 + 0.07 * sin(vP.x * 9.0 + vSeed) * sin(vP.y * 7.0 + vSeed * 2.0);
+      vec3 col; float vein = 0.0;
+    #if KIND == 0
+      col = ramp(pow(max(t, 0.0), 0.75), vec3(0.62, 0.55, 0.16), vec3(0.93, 0.50, 0.13), vec3(0.83, 0.16, 0.09), vec3(0.52, 0.05, 0.08));
+      float ae = abs(an), dv = 9.0;
+      ${MAPLE.map(([d]) => `dv = min(dv, abs(sin(ae - ${(d * DEG).toFixed(4)})) * r + step(1.2, abs(ae - ${(d * DEG).toFixed(4)})));`).join(' ')}
+      vein = line(dv, 0.006, aa);
+    #elif KIND == 1
+      col = ramp(t, vec3(0.72, 0.62, 0.20), vec3(0.93, 0.66, 0.16), vec3(0.92, 0.58, 0.12), vec3(0.72, 0.42, 0.12));
+      // veins run straight out from the stalk, forking
+      vein = 0.4 * (0.5 + 0.5 * cos(an * 60.0)) * (1.0 - smoothstep(0.2, 0.5, fwidth(an * 60.0) / 6.28)) * smoothstep(0.1, 0.3, r);
+    #else
+      col = ramp(t, vec3(0.78, 0.56, 0.18), vec3(0.80, 0.40, 0.14), vec3(0.60, 0.24, 0.11), vec3(0.36, 0.16, 0.10));
+      float side = abs(fract((vP.y - abs(vP.x) * 0.75) * 9.0) - 0.5) / 9.0;
+      vein = max(line(abs(vP.x), 0.007, aa), 0.7 * line(side, 0.003, aa) * (1.0 - smoothstep(0.02, 0.06, aa)));
+    #endif
+      vein *= 1.0 - smoothstep(0.03, 0.09, aa);         // gone before it would shimmer
+      col = mix(col, col * 0.6 + vec3(0.16, 0.12, 0.04), vein * 0.7);
+      if (vRing < -0.5) col = vec3(0.42, 0.22, 0.13);
+      float ndl = dot(n, L), nv = abs(dot(n, v));
+      float diff = max(ndl, 0.0) * 0.8 + 0.2;
+      // light through the blade: deeper and more saturated than light off it; the veins stay dark
+      float back = max(-ndl, 0.0) * (0.45 + 0.55 * pow(max(dot(-v, L), 0.0), 2.0)) * (1.0 - 0.6 * vein) * step(-0.5, vRing);
+      float sheen = pow(max(dot(n, normalize(L + v)), 0.0), mix(6.0, 22.0, smoothstep(12.0, 60.0, vPx))) * 0.12;   // waxy
+      vec3 lit = col * (uAmbient + uLight * diff) + col * mix(vec3(1.0), col, 0.4) * uBack * back + uLight * sheen;
+      lit += uRim * col * pow(1.0 - nv, 3.0) * 0.5;
+      lit = mix(lit, 1.0 - 0.45 * exp(-(lit - 0.55) / 0.45), step(0.55, lit));   // bright light rolls off instead of clipping to neon
+      lit = mix(lit, uFog, smoothstep(uFogNear, uFogFar, vDepth));
+      gl_FragColor = vec4(lit * vCover, vCover);
+    }`;
+
+const refOf = i => [((i % SIZE) + 0.5) / SIZE, (Math.floor(i / SIZE) + 0.5) / SIZE];
+const geos = KINDS.map((_, k) => leafGeometry(k));
+const leaves = KINDS.map((_, k) => {
+  const refs = []; for (let i = k; i < N; i += 3) refs.push(...refOf(i));
+  geos[k].setAttribute('aRef', new THREE.InstancedBufferAttribute(new Float32Array(refs), 2));
+  geos[k].instanceCount = 0;
+  const m = new THREE.Mesh(geos[k], new THREE.ShaderMaterial({
+    uniforms: renderUniforms, side: THREE.DoubleSide, transparent: true, premultipliedAlpha: true, vertexShader: leafVS(false), fragmentShader: leafFS(k),
+  }));
+  m.frustumCulled = false;
+  stage.scene.add(m);
+  return m;
+});
+
+/* ------------------------------------------------------------------ */
+/* Foreground leaves, close to the lens: the same plate, on the CPU     */
+/* ------------------------------------------------------------------ */
+const near = new RP.Lens.Near({ stage, wind, count: NARROW ? 6 : 12, d0: 2.8, d1: 6.5, reach: 0.96 });
+for (const k of ['tPos', 'tVel', 'tRot', 'tTC', 'tTD']) near.addTexture(k);
+KINDS.forEach((_, k) => {
+  const g = new THREE.InstancedBufferGeometry();
+  g.setIndex(geos[k].index); g.setAttribute('position', geos[k].attributes.position); g.setAttribute('aRing', geos[k].attributes.aRing);
+  const refs = near.refs.filter((_, i) => i % 3 === k);
+  g.setAttribute('aRef', new THREE.InstancedBufferAttribute(new Float32Array(refs.flat()), 2));
+  g.instanceCount = refs.length;
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    uniforms: Object.assign({}, renderUniforms, near.uniforms), side: THREE.DoubleSide, vertexShader: leafVS(true), fragmentShader: leafFS(k),
+  }));
+  m.frustumCulled = false;
+  near.scene.add(m);
+});
+const UP = new THREE.Vector3(0, 1, 0), nn = new THREE.Vector3(), al = new THREE.Vector3(), uu = new THREE.Vector3(), tt = new THREE.Vector3(), c1 = new THREE.Vector3(), dq = new THREE.Quaternion();
+let time = 0;
+/** One leaf, dt seconds on, in moving air: the airborne branch of SIM, see there for each line. */
+function stepPlate(f, a, dt, now) {
+  const [kn, edge, kt, hz] = f.t.A, [rock, roll, spin, stalk] = f.t.B, h = dt / 3;
+  for (let s = 0; s < 3; s++) {
+    nn.set(0, 0, 1).applyQuaternion(f.q); al.set(0, 1, 0).applyQuaternion(f.q);
+    uu.set(f.v[0] - a[0], f.v[1] - a[1] - 9.8 * h, f.v[2] - a[2]);
+    const sp = uu.length(), lim = 1 + 0.12 * sp * sp, q = sp * sp / lim;
+    let un = uu.dot(nn);
+    uu.addScaledVector(nn, -un);
+    un /= 1 + kn * sp * h; uu.multiplyScalar(1 / (1 + kn * edge * sp * h));
+    tt.crossVectors(nn, uu).multiplyScalar(kt * un / lim)
+      .addScaledVector(al, q * (kt * 0.36 * rock * Math.sin(6.2832 * hz * now + f.t.D[0]) + roll))
+      .addScaledVector(nn, spin * un * sp / lim)
+      .addScaledVector(c1.crossVectors(al, UP), stalk * Math.min(q, 4));
+    uu.addScaledVector(nn, un);
+    f.v[0] = a[0] + uu.x; f.v[1] = a[1] + uu.y; f.v[2] = a[2] + uu.z;
+    f.w.addScaledVector(tt, h).multiplyScalar(1 / (1 + h * (1.3 + 0.7 * sp + 0.22 * f.w.length()))).clampLength(0, 18);
+    const om = f.w.length();
+    if (om > 1e-4) f.q.premultiply(dq.setFromAxisAngle(c1.copy(f.w).divideScalar(om), om * h)).normalize();
+    f.p.x += f.v[0] * h; f.p.y += f.v[1] * h; f.p.z += f.v[2] * h;
+  }
+}
+const launchTurn = () => ({ q: new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.57 + rand(-0.8, 0.8), 0, rand(0, 6.283))), w: new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)) });
+function stepForeground(dt) {
+  near.begin(dt, Math.round((1.5 + 7 * wind.I) * Math.sqrt(density)), () => 0.3 * Math.exp(rand(-0.3, 0.25)), (f, i) => {
+    const t = traits(i % 3); t.C[0] = f.size;
+    Object.assign(f, { t }, launchTurn());
+  });
+  near.items.forEach((f, i) => {
+    if (!f.on) return;
+    f.age += dt;
+    stepPlate(f, near.airAt(f), dt, time);
+    if (!near.place(f, i)) return;
+    near.set('tPos', i, f.p.x, f.p.y, f.p.z, 0); near.set('tVel', i, 0, 0, 0, 1);
+    near.set('tRot', i, f.q.x, f.q.y, f.q.z, f.q.w); near.set('tTC', i, ...f.t.C); near.set('tTD', i, ...f.t.D);
+  });
+  near.end();
+}
+
+const lanterns = new RP.Lanterns(stage, wind);
+
+/* ------------------------------------------------------------------ */
+/* Controls and loop                                                   */
+/* ------------------------------------------------------------------ */
+let density = 1, drawCount = 0, frameNo = 0;
+const targetCount = () => Math.min(N, Math.max(60, Math.round(BASE * density * (0.3 + 1.6 * Math.pow(wind.I, 1.2)))));
+const panel = new RP.Panel({
+  title: 'Autumn Leaves', jp: '紅葉', presets: PRESETS, stage, wind, back: '../../index.html',
+  density: { min: 0.25, max: 5, step: 0.05, value: 1, label: 'Leaves' },
+  onDensity: v => { density = v; },
+});
+stage.onScene(k => { document.documentElement.dataset.theme = SCENES[k].u.dark ? 'dark' : 'light'; });
+stage.applyScene('kure', true);
+panel.setDrift(true);
+
+stage.start(dt => {
+  wind.step(dt);
+  time = (time + dt) % 3600;
+  const target = targetCount(), S = simUniforms;
+  S.uDt.value = dt; S.uTime.value = time; S.uFrame.value = ++frameNo; S.uTarget.value = target;
+  S.uSpawn.value = 0.08 + 2.6 * wind.shed * wind.shed;
+  S.uRibbon.value = wind.ribbon * 0.8;
+  S.uSrc.value.set(wind.source.y, wind.source.z, wind.source.spread * 1.3);
+  sim.step();
+  S.uAnywhere.value = 0;
+  [renderUniforms.tPos.value, renderUniforms.tVel.value, renderUniforms.tRot.value] = sim.textures;
+  drawCount = Math.max(target, Math.round(drawCount - (drawCount - target) * Math.min(1, dt * 0.05)));
+  geos.forEach(g => { g.instanceCount = Math.ceil(drawCount / 3); });
+  renderUniforms.uHalfH.value = stage.renderer.domElement.height / 2;
+  stepForeground(dt);
+  lanterns.step(dt);
+  panel.tick(dt);
+});
+
+// for tools/measure.js
+window.__render = { get count() { return drawCount; }, get foreground() { return near.items.filter(f => f.on); }, traits, stepPlate, launchTurn, wind, stage, panel };
+})();
+</script>
+</body>
+</html>

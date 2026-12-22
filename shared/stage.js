@@ -88,6 +88,7 @@
       this.sceneKey = key;
       this.container.style.background = S.sky;
       if (this.glow) this.glow.style.background = S.glow || 'none';
+      this.fitSky();
       const t = (this.targets = {
         uLight: toTarget(S.light), uAmbient: toTarget(S.ambient),
         uFog: toTarget(S.fog), uGround: toTarget(S.ground), uGroundB: toTarget(S.groundB),
@@ -116,6 +117,18 @@
       this.camera.aspect = w / h;
       this.camera.fov = this.camera.aspect < 1 ? this.camCfg.fovPortrait : this.camCfg.fov;
       this.camera.updateProjectionMatrix();
+      this.fitSky();
+    }
+
+    /** Scenes grade their sky to meet the ground's fog at the horizon as it sits on a landscape
+        screen. The portrait lens is wider and puts it higher, so scale the sky to match. */
+    fitSky() {
+      this.camera.updateMatrixWorld();
+      const e = this.camera.matrixWorldInverse.elements;
+      const tilt = -e[6] / e[5], half = f => Math.tan(f * Math.PI / 360);         // slope of the view, up
+      const at = f => 0.5 + 0.5 * Math.abs(tilt) / half(f);
+      const size = `100% ${(at(this.camera.fov) / at(this.camCfg.fov) * 100).toFixed(2)}%`;
+      for (const el of [this.container, this.glow]) if (el) { el.style.backgroundSize = size; el.style.backgroundRepeat = 'no-repeat'; }
     }
 
     bindPointer() {

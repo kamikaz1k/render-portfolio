@@ -9,8 +9,8 @@ Real-time particle renders in WebGL 2, plus a showcase page (`index.html`) that 
 | [Hanafubuki Layers](renders/hanafubuki-layers/) | Cut washi: indigo-dyed paper planes, each with its own 2D wind | Done |
 | [Hanafubuki Layers 3D](renders/hanafubuki-layers-3d/) | The planes at dawn, with curled 3D petals lit through by a low sun | Done |
 | [Hanafubuki Anime](renders/hanafubuki-anime/) | A painted afternoon: low sun, backlit petals, a branch that sheds in sets | Done |
-| Autumn leaves | Same wind field, heavier leaves | Planned |
-| Snowfall | Same wind field, snow | Planned |
+| [Autumn Leaves](renders/autumn-leaves/) | Maple, ginkgo and zelkova as falling plates: they flutter, tumble or spin | Done |
+| [Snowfall](renders/snowfall/) | Snow that traces the wind, from still air to a blizzard, past paper lanterns | Done |
 | Fish | A flocking school in moving water | Planned |
 
 No build step. Open any `index.html` straight from disk, or serve the folder.
@@ -33,6 +33,8 @@ shared/
   stage.js              RP.Stage: renderer, camera, sky, ground, palettes, pointer gestures
   stage2d.js            RP.Stage2D: the Canvas 2D counterpart (world mapping, eased palettes, same gestures)
   petal2d.js            RP.curlPetal: draws a 2D petal flat through curled (cupped edges, hollow, folded tip)
+  lens.js               RP.Lens: blur as a lens does it, and things passing close to the camera
+  lanterns.js           RP.Lanterns: paper lanterns strung along the far bank
   panel.js, panel.css   RP.Panel: the wind control card
 tools/
   measure.js            frame rate and particle count on this machine's GPU
@@ -110,3 +112,18 @@ Layers with the petals drawn as an instanced 3D mesh in WebGL 2 instead of pre-d
 ## Hanafubuki at night
 
 The 3D render opens on 夜桜 (Yozakura): lanterns behind the viewer light every petal face turned toward us warm, while the night stays cool in the shade. A thin petal glows when light comes through it (the back term). An edge-on petal gets a faint rim instead of a dark line. Up to 16 foreground petals fly on their own, on the CPU, 2.4 to 6 units from the camera. The ground is out of frame that close, so they enter past one edge and leave past another and never land in view. Each is lit once, sharp, into a tile of a small multisampled picture, then every point is spread over an even disc of 96 samples added up as light, the disc's radius following from the distance (the method is from wake-on's memories and storybook). The lanterns are 3D: paper bodies hung on sagging cords between posts, at real sizes 20 and 36 units behind the origin, swinging with the wind and softened by the same lens. Petals wait (dead) after they leave or have rested, and come loose again at a rate set by `wind.shed`, so the air thins in a lull. In a gust set, many of them enter through the upwind face as one streamer around `wind.source`. 120 fps at every preset on M1 Max.
+
+## Three ways to answer one wind
+
+Petals, leaves and snow share `RP.Wind`, its breath and its streamers. What differs is how each responds.
+
+| | petal | leaf | snow |
+|---|---|---|---|
+| sinks at | 0.4 to 1.4 m/s | about 1.8 m/s | 0.35 to 1.35 m/s |
+| follows the air | within about 0.4 s | about 0.2 s late in a 6 m/s gust | within 0.03 to 0.17 s |
+| turning | for show, no effect on its path | decides its path: a rigid plate with torque | held level, only rocks |
+| on the ground | rests, lifts above 2.6 m/s | rests, hops and cartwheels above 3.2 m/s | becomes the ground, or skips along it |
+
+**Leaves** (`renders/autumn-leaves`) are integrated as plates, three substeps a frame. Air resists them about five times harder face-on than edge-on, so a tilted leaf slides. The push acts ahead of the middle and turns it broadside again. Traits per species then pick a flutter, a tumble or a spin. `window.__render.stepPlate` is a CPU copy of the same step, used for the foreground leaves and for checking the falls. **Change both together.** Measured in still air: flutterers rock about 38° off level and almost never flip; tumblers turn over about 3 times a second and drift 0.3 m/s; spinners make about 0.75 turns a second. With edge-on drag at a twentieth instead of a fifth, all of them knife-dived.
+
+**Snow** (`renders/snowfall`) is a particle that relaxes to the air's velocity less its sinking speed. A dot out of focus has an exact form (a disc, fainter as it is wider), and so does that disc smeared along its path, so every flake gets the lens and a 1/60 s shutter in its own shader, with no extra pass.
