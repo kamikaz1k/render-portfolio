@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cumulus</title>
-<meta name="claude:search" content="A real-time volumetric cloud render in WebGL 2. Orbit a cumulus, a towering cloud or a drifting field of fair-weather clouds, move the sun, change the light from day to moonlight, and adjust density, erosion and wind. A slice view cuts the cloud open and a direct-light view shows it without multiple scattering. A cloud simulator or sky renderer with a control panel over a full-screen canvas.">
+<meta name="claude:search" content="A real-time volumetric cloud render in WebGL 2. Eight cloud shapes (cumulus, towering cumulus, storm anvil, thundercloud with rain and lightning, lens, mackerel sky, fair-weather field, cloud streets) in eight skies from dawn to moonlight. Light bouncing inside the cloud comes from a small neural network trained on path tracing. Move the sun, and adjust density, erosion and wind. A slice view cuts the cloud open and a direct-light view shows it without multiple scattering. A cloud simulator or sky renderer with a control panel over a full-screen canvas.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -39,6 +39,8 @@
 .rp-stage { cursor: grab; }
 .rp-stage:active { cursor: grabbing; }
 .cl-stat { font-family: var(--rp-data); font-size: 12px; color: var(--rp-muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.cl-pick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.rp-panel .cl-pick button { padding-left: 2px; padding-right: 2px; font-size: 13px; }
 .cl-label { font-size: 12px; color: var(--rp-muted); letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: -6px; }
 </style>
 </head>
@@ -52,12 +54,14 @@
     <button class="rp-icon" id="more" aria-expanded="true">Less</button>
   </div>
   <div class="cl-stat" id="stat" aria-live="off">Building the cloud</div>
-  <div class="rp-seg" role="group" aria-label="Cloud form" id="forms">
-    <button type="button" data-k="cumulus">Cumulus</button><button type="button" data-k="tower">Towering</button><button type="button" data-k="field">Field</button>
+  <div class="cl-pick" role="group" aria-label="Cloud form" id="forms">
+    <button type="button" data-k="cumulus">Cumulus</button><button type="button" data-k="tower">Towering</button><button type="button" data-k="anvil">Anvil</button><button type="button" data-k="thunder">Thunder</button>
+    <button type="button" data-k="lens">Lens</button><button type="button" data-k="mackerel">Mackerel</button><button type="button" data-k="field">Field</button><button type="button" data-k="streets">Streets</button>
   </div>
   <div class="rp-advanced" id="advanced">
-    <div class="rp-seg" role="group" aria-label="Light" id="lights">
-      <button type="button" data-k="day">Day</button><button type="button" data-k="gold">Gold</button><button type="button" data-k="dusk">Dusk</button><button type="button" data-k="moon">Moon</button>
+    <div class="cl-pick" role="group" aria-label="Light" id="lights">
+      <button type="button" data-k="dawn">Dawn</button><button type="button" data-k="day">Day</button><button type="button" data-k="noon">Noon</button><button type="button" data-k="haze">Haze</button>
+      <button type="button" data-k="storm">Storm</button><button type="button" data-k="gold">Gold</button><button type="button" data-k="dusk">Dusk</button><button type="button" data-k="moon">Moon</button>
     </div>
     <div class="rp-field"><label for="bearing">Sun bearing</label><output id="bearingO" for="bearing"></output><input type="range" id="bearing" min="-180" max="180" step="1"></div>
     <div class="rp-field"><label for="elev">Sun height</label><output id="elevO" for="elev"></output><input type="range" id="elev" min="1" max="85" step="1"></div>
@@ -68,14 +72,22 @@
     <div class="rp-seg" role="group" aria-labelledby="viewL" id="views">
       <button type="button" data-k="0">Lit</button><button type="button" data-k="1">Direct only</button><button type="button" data-k="2">Slice</button>
     </div>
+    <div id="bounceBox">
+      <div class="cl-label" id="bounceL" style="margin-bottom:6px">Bounced light</div>
+      <div class="rp-seg" role="group" aria-labelledby="bounceL" id="modes">
+        <button type="button" data-k="1">Neural</button><button type="button" data-k="0">Hand-tuned</button>
+      </div>
+    </div>
     <div class="rp-row">
-      <button type="button" id="seed" title="Key N">New cloud</button>
+      <button type="button" id="seed" title="Another cloud of this kind (key N)">New cloud</button>
+      <button type="button" id="strike" title="Key L" hidden>Lightning</button>
       <button type="button" id="pause" aria-pressed="false" title="Space">Pause</button>
     </div>
     <p class="rp-hint">Drag to orbit. Scroll or pinch to move closer, right into the cloud. Slice cuts it open at the middle.</p>
   </div>
 </aside>
 
+<script src="net.js"></script>
 <script>
 (() => {
 'use strict';
@@ -88,30 +100,47 @@ if (!gl) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Bounced light comes from a small network trained on path-traced     */
+/* clouds (notes/neural-clouds). Without float targets: by hand.       */
+/* ------------------------------------------------------------------ */
+const HAS_NET = !!(window.CLOUD_NET && gl.getExtension('EXT_color_buffer_float'));
+
+/* ------------------------------------------------------------------ */
 /* World: kilometres, Y up. One box holds the cloud volume.            */
 /* ------------------------------------------------------------------ */
-const SPAN = [10, 6.4, 10], ORIGIN = [0, 3.2, 0], BASE = 0.55;
+const SPAN = [10, 6.4, 10], ORIGIN = [0, 3.2, 0], LOW_BASE = 0.55;
 const NARROW = Math.min(window.innerWidth, window.innerHeight) < 600;
 const DIM_FORM = [96, 62, 96];                      // scaffold distance field
 const DIM_FIELD = NARROW ? [112, 72, 112] : [144, 92, 144];   // eroded distance + density
 const DIM_LIGHT = NARROW ? [56, 36, 56] : [72, 46, 72];       // sun depth, sky openness, lit mass
-const NOISE = 64, MAX_LOBES = 448;
+const NOISE = 64, MAX_LOBES = 640;
 const PIXELS = NARROW ? 190e3 : 440e3;              // ray-march budget per frame
 
 const LIGHTS = {
   day:  { bearing: 78, elev: 40, sun: [1.42, 1.33, 1.2], zenith: [0.045, 0.17, 0.56], horizon: [0.50, 0.68, 0.90], ground: [0.20, 0.29, 0.40], amb: [0.30, 0.42, 0.66], bounce: [0.15, 0.16, 0.17], exposure: 0.9, haze: 1.0, halo: 1.0 },
   gold: { bearing: 62, elev: 9, sun: [2.0, 1.05, 0.44], zenith: [0.08, 0.16, 0.42], horizon: [0.92, 0.58, 0.32], ground: [0.26, 0.20, 0.22], amb: [0.24, 0.27, 0.44], bounce: [0.18, 0.12, 0.09], exposure: 0.95, haze: 1.1, halo: 1.0 },
   dusk: { bearing: 18, elev: 3, sun: [2.6, 0.82, 0.36], zenith: [0.06, 0.08, 0.24], horizon: [0.86, 0.38, 0.30], ground: [0.16, 0.12, 0.17], amb: [0.15, 0.15, 0.30], bounce: [0.10, 0.06, 0.07], exposure: 1.05, haze: 1.25, halo: 1.1 },
+  dawn: { bearing: -42, elev: 5, sun: [2.1, 0.98, 0.72], zenith: [0.13, 0.17, 0.40], horizon: [0.94, 0.56, 0.54], ground: [0.24, 0.20, 0.30], amb: [0.27, 0.26, 0.46], bounce: [0.16, 0.11, 0.13], exposure: 0.95, haze: 1.5, halo: 0.9 },
+  noon: { bearing: 112, elev: 66, sun: [1.14, 1.12, 1.07], zenith: [0.025, 0.12, 0.50], horizon: [0.36, 0.58, 0.88], ground: [0.16, 0.25, 0.34], amb: [0.26, 0.40, 0.68], bounce: [0.18, 0.19, 0.19], exposure: 0.86, haze: 0.7, halo: 0.8 },
+  haze: { bearing: 8, elev: 22, sun: [1.75, 1.48, 1.08], zenith: [0.30, 0.38, 0.48], horizon: [0.80, 0.74, 0.62], ground: [0.36, 0.34, 0.32], amb: [0.36, 0.38, 0.42], bounce: [0.18, 0.16, 0.13], exposure: 0.82, haze: 3.2, halo: 1.5 },
+  storm: { bearing: -82, elev: 17, sun: [1.42, 1.14, 0.80], zenith: [0.028, 0.045, 0.075], horizon: [0.13, 0.18, 0.23], ground: [0.045, 0.06, 0.075], amb: [0.10, 0.14, 0.21], bounce: [0.06, 0.07, 0.07], exposure: 1.0, haze: 1.3, halo: 0.4 },
   moon: { bearing: 120, elev: 38, sun: [0.50, 0.60, 0.86], zenith: [0.005, 0.01, 0.034], horizon: [0.028, 0.045, 0.095], ground: [0.01, 0.016, 0.03], amb: [0.04, 0.055, 0.11], bounce: [0.015, 0.02, 0.035], exposure: 1.35, haze: 0.9, halo: 0.6 },
 };
+// Shapes follow the cloud atlas. tile: repeats sideways. rough: how lumpy. fray: how much fine detail eats the
+// edges. tear: how far dry air rips the outline. calm: heights where the lumps fade, into ice above and smooth inflow below.
 const FORMS = {
-  cumulus: { tile: 0, cam: { yaw: 0.35, pitch: -0.09, dist: 10.8, focus: [0, 2.3, 0] } },
-  tower:   { tile: 0, cam: { yaw: -0.3, pitch: -0.1, dist: 13.5, focus: [0, 3.0, 0] } },
-  field:   { tile: 1, cam: { yaw: 0.5, pitch: 0.09, dist: 8.5, focus: [0, 1.5, 0] } },
+  cumulus:  { latin: 'Cumulus mediocris', tile: 0, rough: 1, fray: 1, tear: 0.8, cam: { yaw: 0.35, pitch: -0.05, dist: 10.5, focus: [0, 1.7, 0] } },
+  tower:    { latin: 'Cumulus congestus', tile: 0, rough: 1, fray: 1, tear: 0.6, cam: { yaw: -0.3, pitch: -0.1, dist: 13.5, focus: [0, 2.9, 0] } },
+  anvil:    { latin: 'Cumulonimbus incus', tile: 0, rough: 1, fray: 1, tear: 0.4, calm: [3.3, 4.2, -91, -90], cam: { yaw: 0.3, pitch: -0.12, dist: 14, focus: [0, 2.75, 0] } },
+  lens:     { latin: 'Altocumulus lenticularis', tile: 0, rough: 0.12, fray: 0.3, cam: { yaw: -0.25, pitch: -0.14, dist: 11.5, focus: [0, 2.7, 0] } },
+  mackerel: { latin: 'Altocumulus floccus', tile: 1, rough: 0.5, fray: 0.9, cam: { yaw: 0.45, pitch: -0.36, dist: 7, focus: [0, 2.9, 0] } },
+  thunder:  { latin: 'Cumulonimbus calvus', tile: 0, rough: 1, fray: 1, tear: 0.2, calm: [5.2, 6.4, 1.7, 2.05], base: 1.55, rain: 1, cam: { yaw: -0.2, pitch: -0.04, dist: 13, focus: [0, 2.65, 0] } },
+  field:    { latin: 'Cumulus humilis', tile: 1, rough: 0.6, fray: 1, tear: 0.2, cam: { yaw: 0.5, pitch: -0.17, dist: 9.5, focus: [0, 1.95, 0] } },
+  streets:  { latin: 'Cumulus radiatus', tile: 1, rough: 0.5, fray: 1, tear: 0.3, cam: { yaw: 0.35, pitch: 0.3, dist: 9, focus: [0, 1.0, 0] } },
 };
 
 const S = {
-  form: 'cumulus', light: 'day', seed: 18, view: 0,
+  form: 'cumulus', light: 'day', seed: 18, view: 0, mode: HAS_NET ? 1 : 0, gain: 0.65, fill: 0.7, fine: 1.1,
   bearing: 78, elev: 40, density: 1, erosion: 1, wind: 1,
   yaw: 0.35, pitch: -0.09, dist: 10.8, focus: [0, 2.3, 0],
   paused: false, time: 0,
@@ -181,11 +210,21 @@ void main(){
 const COMMON = `
 uniform sampler3D uNoise,uForm,uField,uLight;
 uniform vec3 uSpan,uOrigin,uSeedOff;
-uniform float uSigma,uErosion,uBase,uTile,uRough;
+uniform float uSigma,uErosion,uBase,uTile,uRough,uTear; uniform vec4 uCalm; uniform vec3 uIce;
 vec4 N(vec3 p){return textureLod(uNoise,p,0.);}
 vec3 toUV(vec3 p){return (p-uOrigin)/uSpan+.5;}
-float cell(vec4 n){return dot(n.gba,vec3(.6,.28,.12))-.56;}
+// Rounded billows with sharp creases between them, the cauliflower look of a growing cloud.
+float cell(vec4 n){vec3 w=1.-n.gba;return .78-dot(w*w,vec3(.6,.28,.12))-.56;}
 float mask(float d){return smoothstep(-.01,.13,d);}
+// How lumpy the surface is at this height: lumps fade where cloud turns to ice above, and in smooth inflow below.
+float lumps(float y){return mix(1.,.2,max(smoothstep(uCalm.x,uCalm.y,y),smoothstep(uCalm.w,uCalm.z,y)));}
+// An anvil is falling ice. Its fibres fan out downwind from a point behind the updraught (uIce: x, direction, strength).
+float comb(vec3 p,float fine){
+  vec2 s=vec2((p.x-uIce.x)*uIce.y,p.z);
+  vec3 u=vec3(atan(s.y,max(s.x,.05))*fine,length(s)*.045,p.y*.22)+uSeedOff*.13;
+  return .4*N(u).r+.6*N(u*vec3(2.7,1.6,1.8)).r-.5;
+}
+float iceAt(vec3 p){return uIce.z*smoothstep(3.55,4.05,p.y);}
 `;
 
 // Stage 2. Warp the lookup, then add noise to the distance so edges fray and the core stays solid.
@@ -197,10 +236,20 @@ void main(){
   vec4 m=N(s*.1);
   vec4 a=N(s*.2+.11*(m.gbr-.5));
   vec4 b=N(s*.5+.07*(a.brg-.5));
-  vec3 q=p+uRough*(.52*(a.rgb-vec3(.5,.56,.56))+.3*(m.gbr-vec3(.56,.56,.5)));
+  // Where a cloud turns to ice or lies in smooth wind (uCalm, a height range) the lumps fade out.
+  float r=uRough*lumps(p.y);
+  vec3 q=p+r*(.24*(a.rgb-vec3(.5,.56,.56))+.18*(m.gbr-vec3(.56,.56,.5)));
   float d=macro(q);
-  d+=uRough*(.24*(m.r-.5)+.30*cell(a));
-  d+=uErosion*uRough*(.31*cell(b)+.13*(b.r-.5))-.01;
+  d+=r*(.14*(m.r-.5)+.34*cell(a));
+  d+=uErosion*r*(.30*cell(b)+.05*(b.r-.5))-.01;
+  // Dry air tears some stretches of the outline into scraps and leaves others whole. The core is out of its reach.
+  float torn=uTear*uErosion*lumps(p.y)*smoothstep(.40,.60,m.b)*smoothstep(.36,.08,abs(d));
+  d+=torn*(2.1*(N(s*.8+.16*(b.rgb-.5)).r-.5)-.09);
+  float ice=iceAt(p);
+  if(ice>0.){
+    float far=smoothstep(5.2,9.4,length(vec2(p.x-uIce.x,p.z*1.9)));
+    d+=ice*(comb(p,6.5)*(.10+.55*far)-.015*far);
+  }
   d=min(d,(p.y-uBase)*.9+.10*(m.g-.56)+.07*cell(b));
   vec3 e=abs(uv-.5);
   float wall=uTile>.5?e.y:max(e.x,max(e.y,e.z));
@@ -233,7 +282,9 @@ const FS_MARCH = HEAD + COMMON + `
 uniform vec2 uRes,uSub; uniform vec3 uEye; uniform mat3 uCam; uniform float uTan;
 uniform vec3 uSunDir,uSunCol,uZenith,uHorizon,uGround,uAmb,uBounce,uFocus;
 uniform float uTime,uWind,uHaze,uHalo,uExposure,uSeq,uBlend;
-uniform int uView; uniform sampler2D uHistory;
+uniform int uView,uMode; uniform sampler2D uHistory;
+uniform float uRain,uFlashI,uBoltI; uniform vec3 uFlash; uniform vec4 uBolt[44];
+uniform sampler3D uMsA,uMsB,uAux; uniform float uGain,uFill,uFine;
 out vec4 o;
 
 vec3 skyColor(vec3 rd,float mu,out vec3 air){
@@ -263,9 +314,12 @@ float detail(vec3 q,float d){
   vec3 sc=uTime*uWind*vec3(-.0042,-.0023,.0013);
   vec4 a=N(q*.8+sc);
   vec4 b=N(q*2.4+.05*(a.brg-.5)+sc*1.8);
-  return d+uErosion*(.4+.6*uRough)*(.2*cell(a)+.06*(a.r-.5)+.085*cell(b));
+  float r=(.4+.6*uRough)*lumps(q.y), ice=iceAt(q);
+  if(ice>0.)d+=ice*.30*comb(q,15.);
+  return d+uErosion*r*(.2*cell(a)+.06*(a.r-.5)+.085*cell(b));
 }
 float hg(float mu,float g){float d=1.+g*g-2.*g*mu;return (1.-g*g)/(d*sqrt(d));}
+vec3 gRay;
 float sunDepth(vec3 q,float k){
   vec3 uv=toUV(q), dir=uSunDir/uSpan;
   vec3 n=q+.04*uSunDir;
@@ -275,9 +329,23 @@ float sunDepth(vec3 q,float k){
   float c=textureLod(uLight,uv+.22*dir,0.).r;
   return (.02*k+.07*mask(d1)+.13*k2)*uSigma+(1./max(.02,c)-1.)/.25;
 }
+// Bounced light the network stored: an average, a direction it leans, and a lobe around the sun.
+// Its cells are 140 m wide. Inside one, share the light out by how well the sun reaches each point
+// compared with the points around it, so small folds keep their shadows and the average stays put.
+vec3 shadeNet(vec3 uv,float tau,float mu,float phase){
+  float beam=phase*exp(-tau);
+  if(uView==1)return uGain*uSunCol*beam;
+  vec4 A=textureLod(uMsA,uv,0.), B=textureLod(uMsB,uv,0.);
+  vec3 s=uSunDir, u=normalize(vec3(0.,1.,0.)-s*s.y), w=cross(s,u);
+  float J=A.x+dot(A.yzw,vec3(mu,dot(gRay,u),dot(gRay,w)))+B.x*(1.5*mu*mu-.5);
+  vec4 near=textureLod(uAux,uv,2.);
+  float fold=clamp(pow(exp(-.15*tau)*near.a/max(near.g,1e-4),uFine),.35,1.7);
+  return uGain*(uSunCol*(beam+.705*max(J,0.)*fold)+uFill*(uAmb*B.y+uBounce*B.z));
+}
 vec3 shade(vec3 q,float k,float mu,float phase){
   vec3 uv=toUV(q);
   float tau=sunDepth(q,k);
+  if(uMode==1)return shadeNet(uv,tau,mu,phase);
   vec4 ap=textureLod(uLight,uv,0.);
   float h=clamp((q.y-uBase)/3.2,0.,1.);
   float beam=phase*exp(-tau);
@@ -287,6 +355,34 @@ vec3 shade(vec3 q,float k,float mu,float phase){
   vec3 fill=uAmb*(.06+.5*ap.g)*(.4+.6*h)+uBounce*(.5*(1.-h))*(.3+.7*ap.a);
   float sc=uView==1?0.:1.;
   return uSunCol*(beam+sc*(multi+ind))+sc*fill;
+}
+const vec3 SPARK=vec3(.66,.78,1.25);
+// Lightning inside the cloud: a point of light that the cloud itself blurs and swallows.
+vec3 flashIn(vec3 q){
+  vec3 d=uFlash-q; float r=length(d);
+  float block=textureLod(uField,toUV(q+d/max(r,.01)*.28),1.).g+textureLod(uField,toUV(q+d*.4),2.5).g;
+  return SPARK*uFlashI*exp(-.6*r-.8*block)/(r*r+.6);
+}
+// Rain hangs from the base in curtains: whatever cloud is overhead, drawn out into slanting streaks.
+float rainAt(vec3 p){
+  float drop=uBase-p.y; if(drop<-.12||p.y<0.)return 0.;
+  vec3 q=p; q.x+=.16*drop;
+  float over=textureLod(uField,toUV(vec3(q.x,uBase+.3,q.z)),2.).g;
+  if(over<.02)return 0.;
+  float t=uTime*(.2+.8*min(uWind,1.));
+  float curtain=N(vec3(q.x*.21,.3,q.z*.21)+uSeedOff*.1).r;
+  float streak=N(vec3(q.x*1.5,q.y*.07+t*.16,q.z*1.5)).r;
+  return over*over*smoothstep(.40,.66,curtain)*(.35+1.3*smoothstep(.35,.7,streak))*smoothstep(-.12,.1,drop)*smoothstep(0.,.5,p.y+.15);
+}
+// The bolt, already projected to the screen: distance to each segment.
+float bolt(vec2 uv){
+  float g=0.;
+  for(int i=0;i<44;i++){
+    vec4 s=uBolt[i]; if(s.x>90.)continue;
+    vec2 a=s.xy,b=s.zw-a; float h=clamp(dot(uv-a,b)/max(dot(b,b),1e-6),0.,1.), d=length(uv-a-b*h), w=i<24?1.:.42;
+    g=max(g,w*(smoothstep(.0055*w+1.5/uRes.y,.0,d)*3.+.05*w/(d*18.+.05)*exp(-d*9.)));
+  }
+  return g;
 }
 vec2 hitBox(vec3 ro,vec3 rd){
   vec3 hs=.5*uSpan; if(uTile>.5)hs.xz=vec2(30.);
@@ -304,6 +400,7 @@ vec3 film(vec3 x){
 void main(){
   vec2 uv=(2.*(gl_FragCoord.xy+uSub)-uRes)/uRes.y;
   vec3 rd=normalize(uCam*vec3(uv*uTan,1.));
+  gRay=rd;
   float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uSeq);
   float mu=clamp(dot(rd,uSunDir),-1.,1.);
   vec3 air; vec3 bg=skyColor(rd,mu,air);
@@ -335,6 +432,14 @@ void main(){
     float ds=.045*(1.+.05*t);
     vec3 q=warp(uEye+rd*(t+jit*ds));
     vec3 u=toUV(q);
+    if(uRain>0.&&q.y<uBase+.12){
+      float rn=rainAt(uEye+rd*(t+jit*ds*2.))*uRain;
+      if(rn>.002){
+        vec3 fl=uFlash-q; float w=T*(1.-exp(-rn*1.5*ds*2.));
+        sum+=w*(uAmb*.42+uSunCol*.03*phase+SPARK*uFlashI*.35/(dot(fl,fl)+.8)); first+=w*t; T-=w;
+      }
+      if(q.y<uBase-.12){ t+=ds*2.; continue; }
+    }
     if(textureLod(uField,u,3.).g<.004){ t+=ds*4.; continue; }
     float d=(textureLod(uField,u,0.).r-.5)*1.2;
     if(d<-.3){ t+=ds; continue; }
@@ -342,6 +447,7 @@ void main(){
     float k=mask(d);
     if(k>.001){
       vec3 L=shade(q,k,mu,phase);
+      if(uFlashI>.001)L+=flashIn(q);
       float w=T*(1.-exp(-k*uSigma*ds));
       sum+=w*L; first+=w*t; T-=w;
     }
@@ -355,6 +461,7 @@ void main(){
   if(cut)fog=0.;
   vec3 rad=mix(sum,air*(1.-T),fog)+T*bg;
   vec2 e=gl_FragCoord.xy/uRes-.5;
+  if(uBoltI>.001)rad+=SPARK*uBoltI*bolt(uv)*sqrt(max(T,0.));
   vec3 col=film(rad*(1.-.42*dot(e,e)));
   vec4 old=textureLod(uHistory,gl_FragCoord.xy/uRes,0.);
   o=mix(vec4(col,T),old,uBlend)+vec4(vec3((jit-.5)/255.),0.);
@@ -381,6 +488,64 @@ void main(){
     col+=tint*uShaft*(acc/18.)*exp(-2.2*r)*(1.-col);
   }
   o=vec4(col+(n-.5)*.012,1.);
+}`;
+
+// Sun depth marched properly, plus how brightly lit each bit of cloud is. Both later passes read this.
+const FS_AUX = HEAD + COMMON + `
+uniform vec3 uDim,uSunDir; uniform float uZ; out vec4 o;
+void main(){
+  vec3 uv=vec3(gl_FragCoord.xy,uZ+.5)/uDim, dir=uSunDir/uSpan;
+  float tau=0., s=.05, t=0.;
+  for(int i=0;i<90;i++){
+    vec3 q=uv+dir*(t+.5*s);
+    if(q.y>1.||q.y<0.||tau*uSigma>90.)break;
+    if(uTile<.5&&(q.x<0.||q.x>1.||q.z<0.||q.z>1.))break;
+    tau+=s*textureLod(uField,q,0.).g; t+=s; s*=1.025;
+  }
+  tau*=uSigma;
+  float k=textureLod(uField,uv,0.).g;
+  o=vec4(tau,k*exp(-.15*tau),k*exp(-tau),k);
+}`;
+
+// What the network looks at: 60 cheap readings around the cell, turned to face the sun.
+const FEATURES = `
+uniform sampler3D uAux; uniform vec3 uSunDir;
+vec4 AX(vec3 p,float lod){return textureLod(uAux,p,lod);}
+void features(vec3 uv,out vec4 f[15]){
+  vec3 s=uSunDir, u=normalize(vec3(0.,1.,0.)-s*s.y), w=cross(s,u), up=vec3(0.,1.,0.);
+  float sc=uSigma/14.;
+  vec4 R=vec4(.14,.35,.8,1.8), M=vec4(.7,1.8,3.,4.2);
+  for(int i=0;i<4;i++){
+    float r=R[i],m=M[i]; vec3 a=r*s/uSpan,b=r*u/uSpan,c=r*w/uSpan,e=r*up/uSpan;
+    vec4 p0=AX(uv+a,m),p1=AX(uv-a,m),p2=AX(uv+b,m),p3=AX(uv-b,m),p4=AX(uv+c,m),p5=AX(uv-c,m);
+    f[i]=vec4(p0.a,p1.a,p2.a,p3.a)*sc;
+    f[4+i/2][(i%2)*2]=p4.a*sc; f[4+i/2][(i%2)*2+1]=p5.a*sc;
+    f[6+i/2][(i%2)*2]=AX(uv+e,m).a*sc; f[6+i/2][(i%2)*2+1]=AX(uv-e,m).a*sc;
+    if(i==1){f[8]=vec4(p0.g,p1.g,p2.g,p3.g);f[10].xy=vec2(p4.g,p5.g);}
+    if(i==2){f[9]=vec4(p0.g,p1.g,p2.g,p3.g);f[10].zw=vec2(p4.g,p5.g);}
+  }
+  vec4 c0=AX(uv,0.),c1=AX(uv,1.),c2=AX(uv,2.5),c3=AX(uv,4.),c4=AX(uv,5.);
+  f[11]=vec4(c0.a,c2.a,c3.a,c4.a)*sc;
+  f[12]=vec4(c1.g,c2.g,c3.g,c4.g);
+  f[13]=vec4(exp(-c0.r),exp(-.3*c0.r),exp(-.08*c0.r),min(c0.r*.05,3.));
+  f[14]=vec4(c1.b,c2.b,s.y,sc);
+}`;
+// The whole network: 60 numbers in, two layers of 32, 7 numbers out. Runs once per cell when the light changes.
+const FS_NET = HEAD + COMMON + FEATURES + `
+uniform vec3 uDim; uniform float uZ; uniform sampler2D uW;
+layout(location=0) out vec4 oA; layout(location=1) out vec4 oB;
+vec4 W(int i){return texelFetch(uW,ivec2(i,0),0);}
+vec4 act(vec4 x){return x/(1.+exp(-clamp(x,-30.,30.)));}
+void main(){
+  vec3 uv=vec3(gl_FragCoord.xy,uZ+.5)/uDim; oA=vec4(0.);oB=vec4(0.);
+  if(textureLod(uField,uv,1.5).g<.002)return;
+  vec4 f[15],h[8],g[8]; features(uv,f); int k=0;
+  for(int j=0;j<8;j++){vec4 v=W(k++);for(int i=0;i<15;i++){v+=mat4(W(k),W(k+1),W(k+2),W(k+3))*f[i];k+=4;}h[j]=act(v);}
+  for(int j=0;j<8;j++){vec4 v=W(k++);for(int i=0;i<8;i++){v+=mat4(W(k),W(k+1),W(k+2),W(k+3))*h[i];k+=4;}g[j]=act(v);}
+  vec4 y[2];
+  for(int j=0;j<2;j++){vec4 v=W(k++);for(int i=0;i<8;i++){v+=mat4(W(k),W(k+1),W(k+2),W(k+3))*g[i];k+=4;}y[j]=v;}
+  float a=max(y[0].x,0.); a*=a;
+  oA=vec4(a,y[0].yzw*(a+.1)); oB=vec4(y[1].x*(a+.1),clamp(y[1].yz,0.,1.),0.);
 }`;
 
 /* ------------------------------------------------------------------ */
@@ -411,6 +576,7 @@ function use(prog, values) {
       case gl.INT: case gl.SAMPLER_2D: case gl.SAMPLER_3D: gl.uniform1i(u.l, v); break;
       case gl.FLOAT_VEC2: gl.uniform2fv(u.l, v); break;
       case gl.FLOAT_VEC3: gl.uniform3fv(u.l, v); break;
+      case gl.FLOAT_VEC4: gl.uniform4fv(u.l, v); break;
       case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.l, false, v); break;
     }
   }
@@ -436,17 +602,20 @@ function setWrap(tex, tile) {
   gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 }
 const fbo = gl.createFramebuffer();
-function bake(prog, tex, values) {
+function bake(prog, tex, values, tex2) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.viewport(0, 0, tex.dim[0], tex.dim[1]);
   use(prog, values);
   gl.uniform3fv(prog.loc.uDim ? prog.loc.uDim.l : null, tex.dim);
+  if (tex2) gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
   for (let z = 0; z < tex.dim[2]; z++) {
     gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex.t, 0, z);
+    if (tex2) gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, tex2.t, 0, z);
     gl.uniform1f(prog.loc.uZ.l, z);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+  if (tex2) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, null, 0); gl.drawBuffers([gl.COLOR_ATTACHMENT0]); }
   if (tex.mips) { gl.activeTexture(gl.TEXTURE0 + tex.unit); gl.bindTexture(gl.TEXTURE_3D, tex.t); gl.generateMipmap(gl.TEXTURE_3D); }
 }
 
@@ -456,6 +625,7 @@ try {
     noise: program(FS_NOISE, 'noise'), form: program(FS_FORM, 'scaffold'), field: program(FS_FIELD, 'erosion'),
     light: program(FS_LIGHT, 'light'), march: program(FS_MARCH, 'march'), lens: program(FS_LENS, 'lens'),
   };
+  if (HAS_NET) { P.aux = program(FS_AUX, 'aux'); P.net = program(FS_NET, 'net'); }
 } catch (err) {
   document.body.insertAdjacentHTML('beforeend', `<p class="rp-error">The cloud shaders did not compile on this device.</p>`);
   console.error(err);
@@ -464,11 +634,23 @@ try {
 gl.bindVertexArray(gl.createVertexArray());
 gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
 
-// Texture units: 0 noise, 1 scaffold, 2 field, 3 light, 4 history, 5 lobes.
+// Texture units: 0 noise, 1 scaffold, 2 field, 3 light, 4 history, 5 lobes,
+// 6 sun depth for the network, 7 and 8 its answers, 9 its weights.
 tNoise = tex3(0, gl.RGBA8, gl.RGBA, [NOISE, NOISE, NOISE], false, true);
 tForm = tex3(1, gl.R8, gl.RED, DIM_FORM, false, false);
 tField = tex3(2, gl.RG8, gl.RG, DIM_FIELD, true, false);
 tLight = tex3(3, gl.RGBA8, gl.RGBA, DIM_LIGHT, true, false);
+let tAux, tNet = [];
+if (HAS_NET) {
+  tAux = tex3(6, gl.RGBA16F, gl.RGBA, DIM_FIELD, true, false);
+  tNet = [7, 8].map(u => tex3(u, gl.RGBA16F, gl.RGBA, DIM_LIGHT, false, false));
+  const w = new Float32Array(Uint8Array.from(atob(window.CLOUD_NET.snaps[0].w), c => c.charCodeAt(0)).buffer);
+  gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, w.length / 4, 1);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w.length / 4, 1, gl.RGBA, gl.FLOAT, w);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+}
 tLobes = gl.createTexture();
 gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, tLobes);
 gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, MAX_LOBES, 2);
@@ -483,67 +665,167 @@ function rng(seed) {
   let n = seed >>> 0;
   return () => { n = (n + 0x6D2B79F5) >>> 0; let v = Math.imul(n ^ (n >>> 15), 1 | n); v ^= v + Math.imul(v ^ (v >>> 7), 61 | v); return ((v ^ (v >>> 14)) >>> 0) / 4294967296; };
 }
+let ice = [0, 1, 0]; // where an anvil streams from, which way, how strongly combed
 function buildLobes(form, seed) {
+  ice = [0, 1, 0];
+  const BASE = FORMS[form].base || LOW_BASE;
   const R = rng(seed * 7919 + 13), J = a => (R() * 2 - 1) * a;
   const data = new Float32Array(MAX_LOBES * 8); let n = 0;
   const puff = (x, y, z, rx, ry, rz, k = 0.1) => {
     if (n >= MAX_LOBES) return;
     data.set([x, y, z, k], n * 4); data.set([rx, ry, rz, 0], (MAX_LOBES + n) * 4); n++;
   };
-  // A rounded head with smaller lobes budding from its upper surface.
-  const head = (x, y, z, r, buds) => {
-    puff(x, y, z, r, r * (0.86 + R() * 0.3), r * (0.9 + R() * 0.2), 0.13 * Math.min(1, r));
+  // A dome covered in smaller domes, which carry smaller ones again. Every level bulges outward and the
+  // creases between stay sharp. `squash` flattens it; nothing buds from underneath.
+  const dome = (x, y, z, r, buds, twigs = 0, squash = 0.9) => {
+    puff(x, y, z, r, r * squash, r * (0.9 + R() * 0.15), 0.09 * Math.min(1, r));
+    const spin = R() * 6.2832;
     for (let i = 0; i < buds; i++) {
-      const a = R() * 6.2832, v = R() * 1.3 - 0.32, u = Math.sqrt(Math.max(0, 1 - v * v));
-      const s = r * (0.24 + R() * 0.3), d = r * (0.76 + R() * 0.22);
-      puff(x + d * u * Math.cos(a), y + d * v, z + d * u * Math.sin(a), s, s * (0.8 + R() * 0.4), s * (0.85 + R() * 0.3), 0.07 * Math.min(1, r));
-    }
-  };
-  // One cumulus: a flat shelf, low cells along it, then towers of unequal age.
-  const cumulus = (cx, cz, sc, towers, peak, buds) => {
-    const y0 = BASE + 0.32 * sc, lean = J(0.16);
-    puff(cx, y0, cz, 2.9 * sc, 0.5 * sc, 1.8 * sc, 0.16 * sc);
-    const cells = Math.round(6 + 9 * sc);
-    for (let i = 0; i < cells; i++) {
-      const x = J(2.5) * sc, z = J(1.25) * sc * Math.sqrt(Math.max(0, 1 - (x / (3 * sc)) ** 2)), r = (0.42 + R() * 0.5) * sc;
-      puff(cx + x, y0 + (0.12 + R() * 0.3) * sc, cz + z, r * 1.3, r * 0.72, r, 0.12 * sc);
-    }
-    const shift = J(0.7);
-    for (let i = 0; i < towers; i++) {
-      const x = ((i + 0.5) / towers * 2 - 1) * 2.3 * sc + J(0.3) * sc, z = J(0.75) * sc;
-      const env = Math.exp(-(((x / sc - shift) / 1.5) ** 2));
-      const top = y0 + (1.2 + peak * env * (0.6 + 0.4 * R())) * sc;
-      let r = (0.7 + 0.45 * R()) * sc * (0.75 + 0.25 * env), y = y0 + 0.45 * r;
-      while (y < top) {
-        head(cx + x + lean * (y - y0) + J(0.12) * sc, y, cz + z + J(0.15) * sc, r, buds);
-        y += r * (0.95 + R() * 0.25); r *= 0.86 + R() * 0.1;
+      const v = -0.25 + 1.2 * (i + 0.5) / buds, u = Math.sqrt(Math.max(0, 1 - v * v)), a = spin + i * 2.39996 + J(0.35);
+      const s = r * (0.32 + R() * 0.2), d = r * (0.8 + R() * 0.12), bx = x + d * u * Math.cos(a), by = y + d * v * squash, bz = z + d * u * Math.sin(a);
+      puff(bx, by, bz, s, s * 0.95, s, 0.05 * Math.min(1, r));
+      for (let k = 0; k < twigs; k++) {
+        const c = a + J(1.1), w = Math.max(-0.2, Math.min(0.98, v + J(0.6))), q = Math.sqrt(1 - w * w), t = s * (0.36 + R() * 0.2);
+        puff(bx + s * 0.85 * q * Math.cos(c), by + s * 0.85 * w, bz + s * 0.85 * q * Math.sin(c), t, t, t, 0.03);
       }
     }
-    const rim = Math.round(10 * sc);
-    for (let i = 0; i < rim; i++) {
-      const a = R() * 6.2832, b = (0.16 + 0.34 * R()) * sc;
-      puff(cx + 3.3 * sc * Math.cos(a) + J(0.4) * sc, y0 + R() * 0.5 * sc, cz + 1.9 * sc * Math.sin(a) + J(0.3) * sc, b, 0.5 * b, 0.75 * b, 0.08 * sc);
+  };
+  // Every convective cloud starts at one height, so its underside is one flat plane.
+  const shelf = (cx, cz, w, d, h, n) => {
+    puff(cx, BASE + h * 0.5, cz, w * 0.92, h, d * 0.92, 0.2 * h);
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 6.2832 + J(0.3), e = 0.72 + R() * 0.2, r = h * (0.7 + R() * 0.6);
+      puff(cx + w * e * Math.cos(a), BASE + h * 0.45, cz + d * e * Math.sin(a), r * 1.5, r * 0.8, r * 1.2, 0.12 * h);
     }
   };
-  if (form === 'cumulus') cumulus(0, 0, 1, 7, 3.3, 7);
+  // A heap: domes highest near the middle, lower and smaller to the sides.
+  const heap = (cx, cz, w, d, h, n, buds, twigs, off = J(0.35)) => {
+    shelf(cx, cz, w, d, 0.3 * Math.min(1, h), Math.round(5 + 5 * w / 2));
+    for (let i = 0; i < n; i++) {
+      const u = n > 1 ? (i + 0.5) / n * 2 - 1 + J(0.12) : 0, env = Math.max(0.25, 1 - ((u - off) / (1.15 + 0.3 * Math.abs(off))) ** 2);
+      const top = h * env * (0.78 + R() * 0.3), r = Math.min(top * 0.62, w * (0.3 + R() * 0.12)), z = cz + J(0.4) * d;
+      dome(cx + u * w * 0.72, BASE + top - r * 0.9, z, r, buds, twigs);
+      if (top > r * 1.7) dome(cx + u * w * 0.76 + J(0.1), BASE + (top - r) * 0.45, z + J(0.2) * d, r * 1.1, Math.round(buds * 0.7), 0);
+    }
+  };
+  // A thermal: a stack of bulges that wanders as it climbs and ends in a cauliflower head.
+  const turret = (x, z, h, r, taper = 0.25, head = 11) => {
+    for (let y = BASE + r * 0.5; y < h; y += r * 0.62) {
+      const f = (y - BASE) / (h - BASE);
+      dome(x, y, z, r * (1 - taper * f) * (0.84 + R() * 0.32), 5, 0); x += J(0.2) * r; z += J(0.2) * r;
+    }
+    dome(x, h, z, r * (0.8 - taper * 0.4), head, 1);
+  };
+  // Scraps torn off the flanks: short broken strings of thin puffs, clear of the body.
+  const scraps = (cx, cz, w, d, h, n) => {
+    for (let i = 0; i < n; i++) {
+      const a = R() * 6.2832, e = 0.98 + R() * 0.3; let x = cx + w * e * Math.cos(a), z = cz + d * e * Math.sin(a), y = BASE + 0.15 + R() * R() * h, b = a + J(1.2);
+      for (let k = 2 + Math.floor(R() * 4); k--;) {
+        const r = 0.12 + R() * R() * 0.2; puff(x, y, z, r * 1.6, r * 0.7, r * 1.2, 0.1);
+        b += J(0.8); x += Math.cos(b) * r * 2; z += Math.sin(b) * r * 2; y += J(0.12);
+      }
+    }
+  };
+  if (form === 'cumulus') {
+    // Mediocris: a low heap with a few thermals of unequal height pushing out of it.
+    heap(0, 0, 3.2, 2.0, 1.7, 4, 9, 2);
+    const main = J(1.1), dir = main > 0 ? -1 : 1;
+    turret(main, J(0.3), 2.75 + J(0.2), 1.05, 0.2, 14);
+    turret(main + dir * (1.35 + R() * 0.4), J(0.6), 1.95 + J(0.3), 0.8, 0.2, 12);
+    turret(main - dir * (1.1 + R() * 0.3), J(0.6), 1.55 + J(0.25), 0.7, 0.2, 10);
+    turret(main + dir * (2.5 + R() * 0.3), J(0.5), 1.25 + J(0.2), 0.55, 0.2, 9);
+    scraps(0, 0, 2.95, 1.9, 1.5, 16);
+  }
   else if (form === 'tower') {
-    const lean = J(0.14), y0 = BASE + 0.3;
-    puff(0, y0, 0, 2.3, 0.5, 1.7, 0.16);
-    for (let i = 0; i < 12; i++) { const r = 0.45 + R() * 0.5; puff(J(1.9), y0 + 0.15 + R() * 0.3, J(1.2), r * 1.3, r * 0.7, r, 0.12); }
-    let r = 1.35, y = y0 + 0.6;
-    while (y < 5.0) { head(lean * y + J(0.42), y, J(0.38), r * (0.85 + R() * 0.3), 9); y += r * (0.7 + R() * 0.3); r = Math.max(0.6, r * (0.86 + R() * 0.1)); }
-    for (let i = 0; i < 4; i++) {
-      const a = R() * 6.2832, d = 1.3 + R() * 0.8; let rr = 0.75 + R() * 0.35, yy = y0 + 0.4; const top = 1.7 + R() * 2.2;
-      while (yy < top) { head(d * Math.cos(a) + lean * yy, yy, 0.8 * d * Math.sin(a), rr, 6); yy += rr; rr *= 0.86; }
+    // Congestus: broad shoulders, then a turret that swells at the top instead of tapering.
+    heap(0, 0, 3.1, 2.1, 2.3, 5, 8, 1, J(0.5));
+    const lean = J(0.12), x0 = J(0.5); let y = BASE + 1.3, r = 1.35;
+    while (y < 3.7) { dome(x0 + lean * y + J(0.2), y, J(0.2), r * (0.92 + R() * 0.16), 9, 1); y += r * 0.7; r *= 0.92 + R() * 0.06; }
+    dome(x0 + lean * y, y, 0, 1.3, 15, 4);
+    const side = R() < 0.5 ? -1 : 1; let sy = BASE + 1.2, sr = 0.95; const st = 2.4 + R() * 0.7;
+    while (sy < st) { dome(x0 + side * (1.55 + 0.05 * sy), sy, J(0.5), sr, 9, 1); sy += sr * 0.75; sr *= 0.95; }
+  } else if (form === 'thunder') {
+    // Calvus: the storm before its anvil. Tall thermals crowd round the updraught, a line of younger towers
+    // steps down behind them, and cold outflow lifts a smooth shelf along the leading edge.
+    const side = R() < 0.5 ? 1 : -1, cx = -side * 1.0;
+    shelf(side * 0.25, 0, 3.3, 1.7, 0.5, 12);
+    puff(cx, 3.0, 0, 1.45, 1.7, 1.3, 0.2);
+    for (let i = 0; i < 6; i++) {
+      const a = i * 2.4 + J(0.5), e = i ? 0.55 + R() * 0.65 : 0.1;
+      turret(cx + e * 1.15 * Math.cos(a), e * Math.sin(a), i ? 5.1 - e * 1.5 + J(0.35) : 5.35, i ? 0.72 + R() * 0.2 : 0.95, 0.12, i < 3 ? 13 : 9);
+    }
+    const sway = R() * 6.2832;
+    for (let i = 0; i < 5; i++) turret(cx + side * (1.75 + i * 0.72 + J(0.15)), 0.45 * Math.sin(sway + i) + J(0.3), Math.max(BASE + 0.45, 4.1 - i * 0.52 + J(0.25)), 0.66 - 0.06 * i, 0.2, 9);
+    for (let a = -1.25; a <= 1.25; a += 0.13) { // arcus, in two smooth lips
+      const end = 1 - (Math.abs(a) / 1.3) ** 2.4, r = 1.5 + 1.5 * end * (0.9 + 0.1 * Math.sin(a * 5 + sway));
+      puff(cx - side * r * Math.cos(a), BASE + 0.13, r * 0.95 * Math.sin(a), 0.5, 0.13, 0.42, 0.12);
+      puff(cx - side * (r - 0.42) * Math.cos(a), BASE + 0.4, (r - 0.42) * 0.95 * Math.sin(a), 0.5, 0.14, 0.42, 0.12);
+    }
+  } else if (form === 'anvil') {
+    // Incus: the updraught hits a ceiling and streams away downwind as a long, thin sheet of ice, combed into
+    // fibres at its rim. Only a little of it pushes back upwind.
+    const wind = R() < 0.5 ? -1 : 1, top = 4.5, cx = -wind * 1.55;
+    ice = [cx - wind * 3.4, wind, 0.9];
+    shelf(cx, 0, 2.1, 1.7, 0.36, 9);
+    puff(cx, 2.5, 0, 1.0, 1.7, 0.95, 0.2);
+    for (let i = 0; i < 5; i++) { const a = i * 2.4 + J(0.4), e = i ? 0.5 + R() * 0.35 : 0; turret(cx + e * Math.cos(a), e * Math.sin(a), 4.0 - e * 1.6 + J(0.2), 0.78 + R() * 0.12, 0.1, 7); }
+    for (let i = 0; i < 7; i++) { const a = i / 7 * 6.2832 + J(0.3), h = 0.7 + R() * 0.9; dome(cx + 1.45 * Math.cos(a), BASE + h * 0.6, 1.15 * Math.sin(a), 0.42 + 0.26 * h, 8, 1); }
+    for (let i = 0; i < 11; i++) { // the flare: the tower opens like a funnel, further downwind than up
+      const t = i / 10, w = 1.0 + 1.55 * t ** 1.9;
+      puff(cx + wind * 1.35 * t ** 1.7, 2.9 + (top - 3.0) * (1 - (1 - t) ** 1.4), 0, w, 0.5 - 0.27 * t, w * 0.9, 0.35);
+    }
+    puff(cx + wind * 2.3, top + 0.02, 0, 3.6, 0.27, 2.4, 0.25);   // the sheet, thinner the further it has drifted
+    puff(cx + wind * 1.6, top - 0.06, 0, 2.7, 0.26, 2.0, 0.3);
+    puff(cx - wind * 0.75, top - 0.02, 0, 1.5, 0.2, 1.5, 0.3);      // a little of it pushes back upwind
+    for (let i = 0; i < 34; i++) {
+      const t = R(), l = 0.8 + R() * 0.8, x = cx + wind * (-0.6 + 6.1 * t);
+      puff(wind > 0 ? Math.min(x, 4.35 - l) : Math.max(x, l - 4.35), top + J(0.05), J(1) * (1.3 + 0.9 * Math.sqrt(t)), l, 0.17 - 0.05 * t, 0.3 + R() * 0.3, 0.2);
+    }
+    dome(cx + wind * 0.15, top + 0.18, 0, 0.62, 8, 0, 0.7);        // overshooting top
+    for (let i = 0; i < 4; i++) turret(cx - wind * (1.35 + i * 0.5), J(0.5), BASE + 1.75 - i * 0.4 + J(0.15), 0.5 - 0.06 * i, 0.2, 8); // young towers on the inflow side
+  } else if (form === 'lens') {
+    // Lenticularis: air rising over a hill condenses into an almond, long and smooth, full near its leading edge and
+    // tapering behind. Often two or three hang one above the other.
+    const lens = (x, y, k) => {
+      const r = k * (3.0 + R() * 0.5), t = k * (0.34 + R() * 0.14), lead = (R() < 0.5 ? -1 : 1) * (0.1 + R() * 0.12), deep = 0.5 + R() * 0.18;
+      for (let j = 0; j < 5; j++) {
+        const f = j / 4, w = 1 - 0.62 * Math.abs(f - 0.34) ** 1.3 + J(0.03);
+        puff(x + lead * r * (1 - f), y + t * (1.5 * f - 0.6), J(0.05) * r, r * w * 0.84, t * (0.42 + R() * 0.1), r * w * deep * 0.9, 0.2);
+      }
+      puff(x, y, 0, r * 1.22, t * 0.36, r * deep * 1.12, 0.3);       // the thin rim it tapers to
+      puff(x + lead * r * 1.2, y + 0.1 * t, 0, r * 0.6, t * 0.66, r * deep * 0.6, 0.25);
+      return t;
+    };
+    const n = [1, 2, 2, 2, 3][Math.floor(R() * 5)]; let y = n > 2 ? 2.0 : 2.3, x = J(0.35);
+    for (let i = 0; i < n; i++) { const t = lens(x, y, i ? 0.62 + R() * 0.25 : 1); y += t * 1.1 + 0.5 + R() * 0.25; x = Math.max(-0.9, Math.min(0.9, x + J(0.9))); }
+  } else if (form === 'mackerel') {
+    // Floccus: a high sheet broken into small tufts, in rows, with patches of clear sky.
+    const m = 13, ph = R() * 6.2832, ph2 = R() * 6.2832;
+    for (let i = 0; i < m; i++) for (let j = 0; j < m; j++) {
+      const x = (i + 0.5 + (j % 2) * 0.5) / m * 10 - 5 + J(0.16), z = (j + 0.5) / m * 10 - 5 + J(0.12);
+      const patch = Math.sin(x * 0.6283 + ph) * 0.5 + Math.sin(z * 0.6283 + x * 0.6283 + ph2) * 0.5, r = 0.37 + 0.09 * patch + J(0.05);
+      if (r < 0.27) continue;
+      puff(x, 3.3 + J(0.04), z, r * 1.3, r * 0.5, r * 0.85, 0.06);
+      puff(x + J(0.1), 3.3 + r * 0.4, z + J(0.08), r * 0.7, r * 0.55, r * 0.6, 0.05);
+    }
+  } else if (form === 'streets') {
+    // Radiatus: the wind combs small cumulus into parallel lines, with open lanes between.
+    const lanes = 4, ph = R() * 6.2832;
+    for (let i = 0; i < lanes; i++) for (let j = 0; j < 15; j++) {
+      const z = (j + 0.5 + J(0.3)) / 15 * 10 - 5, x = (i + 0.5) / lanes * 10 - 5 + 0.22 * Math.sin(z * 0.6283 + ph) + J(0.16);
+      if (R() < 0.1) continue;
+      const r = 0.3 + R() * R() * 0.34;
+      puff(x, BASE + 0.1, z, r * 1.25, 0.2, r * 1.5, 0.1);
+      dome(x + J(0.08), BASE + r * 0.5, z + J(0.1), r, 5, 0, 0.75);
     }
   } else {
-    // Fair-weather field. Clouds stay clear of the box walls so the volume tiles.
+    // Humilis: wider than tall, clear of the box walls so the volume tiles.
     const spots = [];
-    for (let tries = 0; spots.length < 4 && tries < 300; tries++) {
-      const sc = 0.5 + R() * 0.2, x = J(4.6 - 3.3 * sc), z = J(4.6 - 2.3 * sc);
-      if (spots.every(s => Math.abs(s[0] - x) > (s[2] + sc) * 3.1 || Math.abs(s[1] - z) > (s[2] + sc) * 2.0)) spots.push([x, z, sc]);
+    for (let tries = 0; spots.length < 10 && tries < 900; tries++) {
+      const w = 0.5 + R() * R() * 0.95, x = J(4.7 - w), z = J(4.5 - w * 0.7);
+      if (spots.every(s => Math.hypot(s[0] - x, (s[1] - z) * 1.3) > (s[2] + w) * 1.02)) spots.push([x, z, w]);
     }
-    for (const [x, z, sc] of spots) cumulus(x, z, sc, 4, 3.2, 6);
+    for (const [x, z, w] of spots) heap(x, z, w, w * 0.75, 0.34 + w * 0.3, 4, 7, 0, J(0.25));
   }
   gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, tLobes);
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAX_LOBES, 2, gl.RGBA, gl.FLOAT, data);
@@ -557,21 +839,25 @@ const sunDir = () => { const b = S.bearing * Math.PI / 180, e = S.elev * Math.PI
 const sigma = () => 14 * S.density;
 const shared = () => {
   const r = rng(S.seed + 101);
-  return { uNoise: 0, uForm: 1, uField: 2, uLight: 3, uSpan: SPAN, uOrigin: ORIGIN, uBase: BASE, uSigma: sigma(), uErosion: S.erosion, uTile: FORMS[S.form].tile, uRough: FORMS[S.form].tile ? 0.6 : 1, uSeedOff: [Math.floor(r() * 10), Math.floor(r() * 10), Math.floor(r() * 10)] };
+  return { uNoise: 0, uForm: 1, uField: 2, uLight: 3, uSpan: SPAN, uOrigin: ORIGIN, uBase: FORMS[S.form].base || LOW_BASE, uSigma: sigma(), uErosion: S.erosion * FORMS[S.form].fray, uTile: FORMS[S.form].tile, uRough: FORMS[S.form].rough, uCalm: FORMS[S.form].calm || [90, 91, -91, -90], uTear: FORMS[S.form].tear || 0, uIce: ice, uSeedOff: [Math.floor(r() * 10), Math.floor(r() * 10), Math.floor(r() * 10)] };
 };
-let lobeCount = 0, dirty = { form: true, field: true, light: true }, acc = 0;
+let lobeCount = 0, dirty = { form: true, field: true, light: true, net: true }, acc = 0;
 function rebake() {
   const tile = FORMS[S.form].tile;
   if (dirty.form) {
     lobeCount = buildLobes(S.form, S.seed);
-    for (const t of [tForm, tField, tLight]) setWrap(t, tile);
+    for (const t of [tForm, tField, tLight, tAux, ...tNet]) if (t) setWrap(t, tile);
     bake(P.form, tForm, { uLobes: 5, uCount: lobeCount, uSpan: SPAN, uOrigin: ORIGIN, uTile: tile });
     dirty.field = true;
   }
   if (dirty.field) { bake(P.field, tField, shared()); dirty.light = true; }
-  if (dirty.light) bake(P.light, tLight, Object.assign(shared(), { uSunDir: sunDir() }));
-  dirty = { form: false, field: false, light: false };
-  acc = 0;
+  if (dirty.light) { bake(P.light, tLight, Object.assign(shared(), { uSunDir: sunDir() })); dirty.net = true; acc = 0; }
+  if (dirty.net && S.mode === 1) {
+    bake(P.aux, tAux, Object.assign(shared(), { uSunDir: sunDir() }));
+    bake(P.net, tNet[0], Object.assign(shared(), { uSunDir: sunDir(), uAux: 6, uW: 9 }), tNet[1]);
+    dirty.net = false; acc = 0;
+  }
+  dirty.form = dirty.field = dirty.light = false;
 }
 
 /* ------------------------------------------------------------------ */
@@ -613,19 +899,50 @@ const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+// Moving the sun off a preset's own height changes its colour too: a low sun shines through more air,
+// which takes out blue first, then green.
+const airMass = deg => Math.min(12, 1 / (Math.sin(deg * Math.PI / 180) + 0.15 * (deg + 3.885) ** -1.253));
+function sky() {
+  const L = LIGHTS[S.light], more = airMass(S.elev) - airMass(L.elev);
+  if (Math.abs(more) < 1e-3) return L;
+  const t = [0.025, 0.06, 0.13].map(b => Math.exp(-b * more)), top = Math.max(...t), raw = L.sun.map((v, i) => v * t[i]);
+  const keep = Math.min(1, Math.max(...L.sun) * 1.05 / Math.max(...raw));
+  const tint = (c, k) => c.map((v, i) => v * (1 - k + k * t[i] / top));
+  return { ...L, sun: raw.map(v => v * keep), horizon: tint(L.horizon, 0.6), zenith: tint(L.zenith, 0.25), ground: tint(L.ground, 0.4), amb: tint(L.amb, 0.35), bounce: tint(L.bounce, 0.5) };
+}
+/* Lightning. A strike is one flash and one softer return stroke, never faster than the eye finds comfortable. */
+const storm = { t: 9, next: 2.5, at: [0, 0, 0], path: [], bolt: true };
+function strike() {
+  const base = FORMS[S.form].base, r = Math.random, a = r() * 6.2832, d = 0.3 + r() * 1.1;
+  storm.t = 0; storm.next = 4 + r() * 6; storm.bolt = r() < 0.75;
+  let x = d * Math.cos(a), z = d * 0.7 * Math.sin(a), y = base + 0.15;
+  storm.at = [x, base + 0.5 + r() * 1.4, z]; storm.path = [];
+  const n = 24, dy = y / n, drift = (r() - 0.5) * 0.05, pts = [[x, y, z]];
+  for (let i = 0; i < n; i++) { const p = [x, y, z]; x += drift + (r() - 0.5) * 0.17; z += (r() - 0.5) * 0.17; y -= dy; storm.path.push([p, [x, y, z]]); pts.push([x, y, z]); }
+  for (let b = 0; b < 4; b++) { // side branches, five segments each
+    let [bx, by, bz] = pts[2 + Math.floor(r() * 14)]; const s = r() < 0.5 ? -1 : 1;
+    for (let i = 0; i < 5; i++) { const p = [bx, by, bz]; bx += s * (0.04 + r() * 0.09); by -= 0.03 + r() * 0.07; bz += (r() - 0.5) * 0.1; storm.path.push([p, [bx, by, bz]]); }
+  }
+}
+const pulse = (t, at, fall) => t < at ? 0 : Math.min(1, (t - at) / 0.03) * Math.exp(-(t - at) / fall);
+const flashNow = () => FORMS[S.form].rain ? pulse(storm.t, 0, 0.13) + 0.55 * pulse(storm.t, 0.42, 0.22) : 0;
 let frameNo = 0;
 function draw(maxHistory) {
   rebake();
-  const L = LIGHTS[S.light], sd = sunDir();
+  const L = sky(), sd = sunDir();
   const cp = Math.cos(S.pitch), front = [Math.sin(S.yaw) * cp, -Math.sin(S.pitch), Math.cos(S.yaw) * cp];
   // On a tall screen the camera backs away so the cloud still fits across.
-  const aspect = W / H, back = S.dist * Math.max(1, 0.95 / aspect);
+  const aspect = W / H, back = S.dist * Math.max(1, 1.05 / aspect);
   const eye = [S.focus[0] - front[0] * back, Math.max(0.06, S.focus[1] - front[1] * back), S.focus[2] - front[2] * back];
   const right = norm(cross([0, 1, 0], front)), up = cross(front, right);
   const tan = Math.tan(20 * Math.PI / 180);
+  const flash = flashNow(), lit = flash > 0.002, bolts = new Float32Array(44 * 4).fill(99);
+  if (lit && storm.bolt) storm.path.forEach((seg, i) => {
+    const q = seg.map(p => { const v = p.map((c, k) => c - eye[k]), z = dot(v, front); return z > 0.1 ? [dot(v, right) / z / tan, dot(v, up) / z / tan] : null; });
+    if (q[0] && q[1]) bolts.set([...q[0], ...q[1]], i * 4);
+  });
   const src = targets[cur], dst = targets[1 - cur];
   frameNo++;
-  // Sun strength follows its height a little so a low sun does not blow out the slider range.
   const sunCol = L.sun;
   gl.bindFramebuffer(gl.FRAMEBUFFER, dst.f); gl.viewport(0, 0, W, H);
   gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, src.t);
@@ -635,6 +952,8 @@ function draw(maxHistory) {
     uTan: tan, uSunDir: sd, uSunCol: sunCol, uZenith: L.zenith, uHorizon: L.horizon, uGround: L.ground, uAmb: L.amb, uBounce: L.bounce,
     uFocus: S.focus, uTime: S.time, uWind: S.wind, uHaze: L.haze, uHalo: L.halo, uExposure: L.exposure,
     uSeq: (frameNo * 0.61803398875) % 1, uBlend: Math.min(maxHistory, acc / (acc + 1)), uView: S.view,
+    uMode: S.mode, uMsA: 7, uMsB: 8, uAux: 6, uGain: S.gain, uFill: S.fill, uFine: S.fine,
+    uRain: FORMS[S.form].rain || 0, uFlash: storm.at, uFlashI: flash * 11, uBoltI: storm.bolt ? flash * 2.6 : 0, 'uBolt[0]': bolts,
   }));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindTexture(gl.TEXTURE_2D, dst.t); gl.generateMipmap(gl.TEXTURE_2D);
@@ -652,32 +971,36 @@ function draw(maxHistory) {
 /* ------------------------------------------------------------------ */
 /* Controls                                                            */
 /* ------------------------------------------------------------------ */
-const pressed = (group, k) => group.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === String(k))));
+const pressed = (group, k) => group.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === String(k))));
 const out = {
   bearing: v => Math.round(v) + '°', elev: v => Math.round(v) + '°',
   density: v => Math.round(v * 100) + '%', erosion: v => Math.round(v * 100) + '%', wind: v => (+v).toFixed(1) + '×',
 };
 function syncSliders() { for (const k in out) { $(k).value = S[k]; $(k + 'O').textContent = out[k](S[k]); } }
 function setLight(k) { S.light = k; S.bearing = LIGHTS[k].bearing; S.elev = LIGHTS[k].elev; dirty.light = true; pressed($('lights'), k); syncSliders(); }
-function setForm(k) { S.form = k; Object.assign(S, JSON.parse(JSON.stringify(FORMS[k].cam))); dirty.form = true; pressed($('forms'), k); $('stat').textContent = 'Building the cloud'; }
+function setForm(k) { S.form = k; Object.assign(S, JSON.parse(JSON.stringify(FORMS[k].cam))); dirty.form = true; pressed($('forms'), k); $('strike').hidden = !FORMS[k].rain; storm.t = 9; storm.next = 1.5; if (FORMS[k].rain) setLight('storm'); $('stat').textContent = 'Building the cloud'; }
 function setView(k) { S.view = +k; acc = 0; pressed($('views'), k); }
+function setMode(k) { S.mode = HAS_NET ? +k : 0; acc = 0; pressed($('modes'), S.mode); }
 function setPaused(on) { S.paused = on; $('pause').setAttribute('aria-pressed', String(on)); $('pause').textContent = on ? 'Resume' : 'Pause'; }
 function setOpen(open) { $('advanced').hidden = !open; $('more').textContent = open ? 'Less' : 'More'; $('more').setAttribute('aria-expanded', String(open)); }
 
 $('forms').addEventListener('click', e => e.target.dataset.k && setForm(e.target.dataset.k));
 $('lights').addEventListener('click', e => e.target.dataset.k && setLight(e.target.dataset.k));
 $('views').addEventListener('click', e => e.target.dataset.k && setView(e.target.dataset.k));
+$('modes').addEventListener('click', e => e.target.dataset.k && setMode(e.target.dataset.k));
 for (const k of ['bearing', 'elev', 'density']) $(k).addEventListener('input', e => { S[k] = +e.target.value; dirty.light = true; syncSliders(); });
 $('erosion').addEventListener('input', e => { S.erosion = +e.target.value; dirty.field = true; syncSliders(); });
 $('wind').addEventListener('input', e => { S.wind = +e.target.value; syncSliders(); });
 $('seed').addEventListener('click', () => { S.seed = (S.seed * 31 + 7) % 99991; dirty.form = true; });
+$('strike').addEventListener('click', strike);
 $('pause').addEventListener('click', () => setPaused(!S.paused));
 $('more').addEventListener('click', () => setOpen($('advanced').hidden));
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.key !== ' ') return;
   if (e.key === ' ') { e.preventDefault(); setPaused(!S.paused); }
   else if (e.key === 'n' || e.key === 'N') $('seed').click();
-  else if (e.key >= '1' && e.key <= '3') setForm(Object.keys(FORMS)[+e.key - 1]);
+  else if ((e.key === 'l' || e.key === 'L') && FORMS[S.form].rain) strike();
+  else if (e.key >= '1' && e.key <= '8') setForm(Object.keys(FORMS)[+e.key - 1]);
 });
 
 // Orbit and zoom.
@@ -710,10 +1033,15 @@ function tick(ms) {
   resize(false);
   const moving = !S.paused && S.wind > 0;
   if (moving) S.time += dt;
+  // Strikes come on their own unless paused or the viewer prefers less motion. The button always works.
+  const stormy = FORMS[S.form].rain; storm.t += dt;
+  if (stormy && moving && !REDUCED && (storm.next -= dt) < 0) strike();
+  const flashing = stormy && storm.t < 2;
+  if (flashing) acc = Math.min(acc, 3);
   // A paused, settled image needs no more frames.
-  if (!moving && acc > 48 && !dirty.form && !dirty.field && !dirty.light) return;
-  const rebuilt = dirty.form || dirty.field;
-  draw(moving ? 0.86 : 0.97);
+  if (!moving && !flashing && acc > 48 && !dirty.form && !dirty.field && !dirty.light) return;
+  const rebuilt = dirty.form || dirty.field || dirty.light;
+  draw(flashing ? 0.6 : moving ? 0.86 : 0.97);
   if (!rebuilt) {
     ema += (dt * 1000 - ema) * 0.08;
     // Shrink the internal resolution once if the device cannot keep up.
@@ -721,10 +1049,11 @@ function tick(ms) {
     else if (ema <= 24) slow = 0;
   }
   statAcc += dt;
-  if (statAcc > 0.5) { statAcc = 0; $('stat').textContent = `${W}×${H} · ${Math.round(1000 / ema)} fps · ${lobeCount} lobes`; }
+  if (statAcc > 0.5) { statAcc = 0; $('stat').textContent = `${FORMS[S.form].latin} · ${Math.round(1000 / ema)} fps`; }
 }
 
-pressed($('forms'), S.form); pressed($('lights'), S.light); pressed($('views'), S.view); syncSliders();
+pressed($('forms'), S.form); pressed($('lights'), S.light); pressed($('views'), S.view); pressed($('modes'), S.mode); syncSliders();
+$('bounceBox').hidden = !HAS_NET;
 if (window.innerWidth < 700) setOpen(false);
 if (REDUCED) { S.wind = 0.3; syncSliders(); }
 resize(true);
@@ -732,7 +1061,7 @@ requestAnimationFrame(tick);
 
 // Hook for stills and tests: render n accumulated frames at a fixed size and return a JPEG data URL.
 window.__render = {
-  state: S, setForm, setLight, setView,
+  state: S, setForm, setLight, setView, setMode, storm, strike, rebake, gl, dirty: k => { dirty[k] = true; },
   stop() { running = false; },
   shot(n, w, h, internal) {
     running = false; fixed = true; canvas.width = w; canvas.height = h;
