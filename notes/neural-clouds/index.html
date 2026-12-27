@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Neural cloud light</title>
+<meta name="claude:search" content="An illustrated explainer on lighting a real-time WebGL cloud with a tiny neural network. A live cloud switches between hand-tuned, neural and path-traced light, a small simulation shows light bouncing through fog, and pictures replay the network learning. Sky blue, white and yellow; a graphics explainer or shader breakdown.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700;800&display=swap">
+<style>
+:root{color-scheme:light dark;--sky:light-dark(#1565c0,#0c3c78);--on:#fff;--bg:light-dark(#fff,#0a1a30);--ink:light-dark(#0c2340,#eaf2fc);--soft:light-dark(#4a6079,#a5bad2);--tint:light-dark(#dcecfb,#12294a);--line:light-dark(#b5cde4,#2b4a70);--sun:#ffd23f;--mark:light-dark(#1565c0,#6db3ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Figtree,"Avenir Next",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(36px,5vw,72px) max(5vw,16px)}.band>*{max-width:1160px;margin-inline:auto}
+.sky{background:var(--sky);color:var(--on)}.tint{background:var(--tint)}
+h1{font-weight:800;font-size:clamp(32px,5vw,52px);line-height:1.05;margin:0 0 12px;letter-spacing:-.02em;text-wrap:balance}
+h2{font-weight:800;font-size:clamp(25px,3.4vw,36px);line-height:1.1;margin:0 0 14px;letter-spacing:-.015em;text-wrap:balance}
+h3{font-size:18px;margin:0 0 4px}p{margin:0 0 14px;max-width:66ch}a{color:inherit}
+figure{margin:0}figcaption{font-size:15px;color:var(--soft);margin-top:8px;max-width:70ch}
+img,canvas,svg{display:block;width:100%;height:auto}
+.live{position:relative;background:#3b7fc4;height:min(58vh,620px);min-height:300px;overflow:hidden}
+.live img,.live canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.live canvas{touch-action:pan-y;cursor:grab}
+.live button.go{position:absolute;right:max(5vw,16px);bottom:14px;background:var(--sun);color:#0c2340;border-color:var(--sun)}
+.tag{position:absolute;left:max(5vw,16px);bottom:14px;background:rgba(6,24,48,.72);color:#fff;border-radius:6px;padding:4px 10px;font-size:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:end;margin-top:20px!important}
+.ctl fieldset{border:0;padding:0;margin:0}.ctl legend,.ctl label{font-size:14px;padding:0;margin-bottom:6px;display:block}
+button{font:500 16px/1 inherit;font-family:inherit;min-height:44px;padding:0 16px;border:1.5px solid currentColor;background:none;color:inherit;border-radius:8px;cursor:pointer}
+.seg{display:flex;flex-wrap:wrap;gap:6px}button[aria-pressed=true]{background:var(--sun);border-color:var(--sun);color:#0c2340}
+button:focus-visible,input:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+input[type=range]{width:220px;max-width:100%;height:44px;accent-color:var(--sun);display:block}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(24px,4vw,56px);align-items:center}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.steps b{display:block;margin-top:6px}.steps span{font-size:15px;color:var(--soft)}
+.said{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:10px 32px}.said>b{font-size:20px;line-height:1.3}.said>p{padding-bottom:12px}
+.bar{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:center;margin:8px 0}.bar i{display:block;height:26px;background:var(--mark);border-radius:3px}.bar i.s{background:var(--sun)}.bar span{display:flex;align-items:center;gap:10px;font-weight:700}
+.big{font-size:clamp(34px,5vw,54px);font-weight:800;line-height:1;letter-spacing:-.02em}
+ul{padding-left:20px;margin:0;max-width:70ch}li{margin-bottom:8px}
+.scroll{overflow-x:auto}.scroll svg{min-width:680px}svg text{font-family:inherit}
+@media(max-width:760px){.live{position:sticky;top:0;z-index:2;height:42vh;min-height:240px}.sky .ctl{gap:12px 20px}.two,.said{grid-template-columns:minmax(0,1fr)}.three{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.bar{grid-template-columns:104px minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header>
+<p style="margin:0;max-width:none;padding:12px max(5vw,16px);font-size:15px"><a href="../../index.html#clouds">← Render Portfolio / Clouds</a></p>
+<div class="live" id="live"><img src="img/hero.jpg" alt="A cumulus cloud lit from the side, its bounced light filled in by the neural network"><canvas id="view" hidden role="img" aria-label="Live cloud. Drag sideways to orbit."></canvas><button class="go" id="go">Run it live</button><div class="tag" id="tag">Still image</div></div>
+<div class="band sky" style="padding-top:28px">
+<h1>A tiny network learns how light moves in a cloud</h1>
+<p>This is the first version of the idea, on our own Cumulus render when it had three shapes. The only thing that changes between the buttons is the <b>bounced light</b>: light that has already hit the cloud at least once before it heads to your eye.</p>
+<div class="ctl">
+<fieldset><legend>Bounced light</legend><div class="seg" id="mode"><button data-k="0">By hand</button><button data-k="1" aria-pressed="true">Network</button><button data-k="2">Path traced</button><button data-k="d">None</button></div></fieldset>
+<fieldset><legend>Time of day</legend><div class="seg" id="light"><button data-k="day" aria-pressed="true">Day</button><button data-k="gold">Gold</button><button data-k="dusk">Dusk</button></div></fieldset>
+<div><label for="sun">Sun direction</label><input type="range" id="sun" min="-180" max="180" value="78"></div>
+<button id="next">New cloud</button>
+</div></div>
+</header>
+
+<section class="band"><div class="two">
+<div><h2>Why clouds are hard: light doesn’t stop at the first hit</h2>
+<p>A cloud is a fog of water droplets. They absorb almost nothing, so light entering one bounces from droplet to droplet, often dozens of times, and leaves somewhere else in a new direction.</p>
+<p>The first bounce is easy to work out in a shader. The rest is what makes a cloud white, soft and glowing, and it depends on the <b>whole shape</b> around each point.</p>
+<div class="seg" id="walk"><button data-k="1">First bounce only</button><button data-k="0" aria-pressed="true">Every bounce</button></div></div>
+<figure><canvas id="fog" width="1120" height="760" role="img" aria-label="Rays of sunlight entering a flat cloud and bouncing until they leave"></canvas><figcaption>A flat toy cloud, with sunlight from the upper left. Yellow lines are sunlight arriving, and dots mark where light leaves. Following paths like these at random and averaging them is <b>Monte Carlo path tracing</b>.</figcaption></figure>
+</div></section>
+
+<section class="band tint"><div><h2>What the author is saying, piece by piece</h2>
+<div class="said">
+<b>“Custom WebGL 2 + GLSL renderer, very slim”</b><p>No engine. One shader walks a ray through the cloud and adds up light along the way. Ours already works like this.</p>
+<b>“Neural net just helps define light scatter”</b><p>The network doesn’t draw the picture or shape the cloud. It answers one question inside the shader: <i>how much bounced light is there at this point?</i></p>
+<b>“Trained on Monte Carlo path tracing”</b><p>Slow, correct renders provide the answers to copy. The slow part happens once, before shipping. Viewers only download the trained weights.</p>
+</div>
+<figure class="scroll" style="margin-top:24px"><svg viewBox="0 0 1000 250" role="img" aria-label="Frame pipeline: only the bounced light step is replaced by the network"><defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="2"><rect x="10" y="90" width="150" height="70" rx="8"/><rect x="230" y="20" width="200" height="70" rx="8"/><rect x="560" y="90" width="180" height="70" rx="8"/><rect x="830" y="90" width="160" height="70" rx="8"/><path d="M160 112L225 66M160 138L225 184M430 55L556 112M430 195L556 140M740 125H826" marker-end="url(#a)"/></g>
+<rect x="230" y="160" width="200" height="70" rx="8" fill="#ffd23f"/>
+<g fill="currentColor" font-size="17" font-weight="700" text-anchor="middle"><text x="85" y="122">Cloud shape</text><text x="330" y="51">First bounce</text><text x="650" y="121">Walk each ray</text><text x="910" y="121">Picture</text><text x="330" y="191" fill="#0c2340">Bounced light</text></g>
+<g fill="currentColor" font-size="14" text-anchor="middle"><text x="85" y="143">density volume</text><text x="330" y="73">exact formula</text><text x="650" y="142">add up the light</text><text x="910" y="142">film curve, haze</text><text x="330" y="213" fill="#0c2340">tuned curves → network</text></g></svg><figcaption>Our frame. Only the yellow box changes.</figcaption></figure>
+</div></section>
+
+<section class="band"><div><h2>The sketch: ask 60 small questions, get light back</h2>
+<p>For each cell of a coarse 3D grid, the shader reads how thick and how sunlit the cloud is nearby, near and far, in directions turned to face the sun. The network turns those 60 readings into light.</p>
+<figure class="scroll"><svg viewBox="0 0 1000 380" role="img" aria-label="Probes around a point in the cloud feed a network of two layers of 32, giving brightness, direction and sky light"><g id="net"></g></svg><figcaption>Left: a slice of cloud with the reading points around one cell. Middle: the whole network, drawn at half its real width. Right: what comes out.</figcaption></figure>
+<div class="three" style="margin-top:28px"><div><div class="big">3,272</div><p>numbers in the network, about 13 KB</p></div><div><div class="big">3 ms</div><p>to fill the whole grid on this Mac, and only when the light or cloud changes</p></div><div><div class="big">0</div><p>network runs per frame while you orbit: the ray just reads the finished grid</p></div></div>
+<p>That last part is our twist. A network evaluated at every step of every ray would be the direct way, but it repeats the work each frame. Storing the answers costs one pass each time the light changes.</p>
+</div></section>
+
+<section class="band tint"><div><h2>Watching it learn</h2>
+<p>It studied 480,000 points from 48 path-traced clouds, each with a different shape, sun position, thickness and roughness. Training took under 4 minutes in plain JavaScript on one processor core, and most of the learning happened in the first few seconds.</p><div class="steps" id="steps"></div><p style="margin-top:18px;color:var(--soft);font-size:15px">“Off” is the average error in bounced brightness per point, on 48,000 points from 8 clouds kept out of training.</p></div></section>
+
+<section class="band"><div><h2>On new clouds it lands two to three times closer to the truth than our hand tuning</h2>
+<p>The network never trained on these clouds. Camera, shape and first bounce are the same in all three. Backlit shows it best: the hand version glows evenly all the way through, while the other two keep dark, thick cores and bright thin edges.</p>
+<div class="seg" id="shots" style="margin-bottom:14px"><button data-k="side" aria-pressed="true">Side lit</button><button data-k="back">Backlit</button><button data-k="tower">Tower</button></div>
+<div class="three" id="tri"></div>
+<div id="bars" style="margin-top:28px"></div></div></section>
+
+<section class="band sky"><div class="two" style="align-items:start"><div><h2>What it doesn’t fix</h2><ul><li><b>Fine crinkle.</b> The light grid is coarse, about 140 m a cell, so small folds come out softer than in our hand version. The path-traced view shares this limit, because it uses the same grid.</li><li><b>It copies one kind of cloud.</b> It learned from our three shapes and our droplet settings. Something very different, such as thin high cirrus, would need more training.</li><li><b>The sky’s own light is still a taste call.</b> The network says how much sky each point can see. How strong that fill should be, I set by eye.</li></ul></div>
+<div><h2>Where I’d take it next</h2><ul><li><b>Done since:</b> the network now lights the real <a href="../../renders/cumulus/index.html">Cumulus</a>, retrained on eight cloud shapes, with a small shadow term for the fine folds. The <a href="https://github.com/kamikaz1k/render-portfolio/tree/main/tools/neural-clouds">training code</a> is on GitHub.</li><li>Train more on low, backlit sun with haze, the look in the author’s video.</li><li>Test on a phone. The network step is small, but the cloud itself is still the heavy part.</li></ul></div></div></section>
+<section class="band"><p>Built on: <a href="https://x.com/darkosupe/status/2136745562925867114">Darko Šupe’s post</a>; <a href="https://arxiv.org/abs/1709.05418">Deep Scattering</a> (Kallweit and others, 2017), which first predicted cloud light from nearby density with a network; and <a href="https://sites.cs.ucsb.edu/~lingqi/publications/paper_mrpnn.pdf">MRPNN</a> (Hu and others, 2023), which shrank the network by also feeding it how much sun gets through. The author hasn’t published their network, so this is our reading of the idea.</p></section>
+
+<script src="clouds.js"></script><script src="weights.js"></script><script src="img/results.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),press=(g,k)=>g.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===String(k)));
+const dec=s=>new Float32Array(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer);
+
+/* Live cloud. Draws only while something is changing, then stops. */
+const HERO={seed:90018,dist:8.2,focus:[-1.15,2.35,.42]};let C=null,busy=false,passes=48;const live=$('live'),cv=$('view'),names=['Bounced light by hand','Bounced light from the network','Path traced'];
+const small=Math.min(innerWidth,innerHeight)<600;
+function kick(){if(C&&!busy){busy=true;requestAnimationFrame(tick)}}
+function tick(){const S=C.state,tracing=S.mode===2&&!S.view&&C.traced<passes;
+ if(tracing)C.trace(small?1:4,small?6:24);C.draw(.97);
+ $('tag').textContent=S.view?'First bounce only':S.mode===2?`Path traced: ${C.traced*(small?1:4)} paths per cell${C.traced<passes?' and counting':''}`:names[S.mode];
+ if(C.frames<48||tracing)requestAnimationFrame(tick);else busy=false}
+function start(){if(C)return;$('go').remove();cv.hidden=false;
+ try{C=NeuralClouds(cv,{small});C.setWeights(dec(CLOUD_NET.snaps.at(-1).w));C.state.wind=0;Object.assign(C.state,HERO);C.dirty('form');C.resize(true);kick()}
+ catch(e){cv.hidden=true;$('tag').textContent='Live view is not available here';console.error(e);C=null}}
+const need=f=>{start();if(C){f(C.state);kick()}};
+$('go').onclick=start;
+$('mode').onclick=e=>{const k=e.target.dataset.k;if(k)need(S=>{S.view=k==='d'?1:0;if(k!=='d')S.mode=+k;else if(!S.mode)S.mode=1;C.touch();press($('mode'),k)})};
+$('light').onclick=e=>{const k=e.target.dataset.k;if(k)need(S=>{const b=S.bearing;C.setLight(k);S.bearing=b;press($('light'),k)})};
+$('sun').oninput=e=>need(S=>{S.bearing=+e.target.value;C.dirty('light')});
+$('next').onclick=()=>need(S=>{S.seed=(S.seed*31+7)%99991;S.focus=[0,2.3,0];S.dist=10;C.dirty('form')});
+let px=null;cv.onpointerdown=e=>{px=e.clientX;cv.setPointerCapture(e.pointerId)};cv.onpointermove=e=>{if(px!==null)need(S=>{S.yaw+=(e.clientX-px)*.005;px=e.clientX;C.touch()})};cv.onpointerup=cv.onpointercancel=()=>px=null;
+const roLive=new ResizeObserver(()=>{if(C){C.resize(false);kick()}});roLive.observe(live);
+
+/* Flat toy cloud: random walks on a few overlapping circles. */
+const fog=$('fog'),x=fog.getContext('2d'),blob=[[560,430,190],[390,470,140],[740,470,150],[480,330,130],[650,320,120],[280,520,85],[860,520,90]];
+const inside=(a,b)=>blob.some(([p,q,r])=>(a-p)**2+(b-q)**2<r*r);
+let s=7;const rnd=()=>{s=(s*16807)%2147483647;return s/2147483647};
+function walk(once){s=7;x.fillStyle='#1565c0';x.fillRect(0,0,1120,760);x.fillStyle='#e9f3fc';blob.forEach(([p,q,r])=>{x.beginPath();x.arc(p,q,r,0,7);x.fill()});
+ const dx=.72,dy=.694;let sum=0,cnt=0;
+ for(let i=0;i<34;i++){let u=-330+i*33,a=560+u*dy-dx*700,b=400-u*dx-dy*700,t=0;while(!inside(a,b)&&t<1500){a+=dx*2;b+=dy*2;t+=2}
+  if(t>=1500)continue;x.strokeStyle='#ffd23f';x.lineWidth=2.5;x.beginPath();x.moveTo(a-dx*t,b-dy*t);x.lineTo(a,b);
+  let vx=dx,vy=dy,n=0;const pts=[];while(n<400){const l=-Math.log(1-rnd())*36;let k=0;while(k<l&&inside(a,b)){a+=vx*3;b+=vy*3;k+=3}pts.push([a,b]);if(!inside(a,b))break;n++;if(once&&n>1)break;const c=rnd()<.6?(rnd()-.5)*2.2:rnd()*6.283,A=Math.atan2(vy,vx)+c;vx=Math.cos(A);vy=Math.sin(A)}
+  x.stroke();const out=!inside(a,b);sum+=n;cnt++;
+  x.strokeStyle=out?'rgba(12,60,130,.5)':'rgba(12,60,130,.28)';x.lineWidth=1.8;x.beginPath();pts.forEach((p,j)=>j?x.lineTo(...p):x.moveTo(...p));x.stroke();
+  if(out){x.fillStyle='#ffd23f';x.beginPath();x.arc(a,b,6,0,7);x.fill();if(n){x.strokeStyle='rgba(255,255,255,.75)';x.lineWidth=2;x.beginPath();x.moveTo(a,b);x.lineTo(a+vx*46,b+vy*46);x.stroke()}}}
+ x.fillStyle='#fff';x.font='600 26px Figtree,system-ui';x.fillText(once?'Counting only the first bounce loses the rest of the light':`Average path here: ${Math.round(sum/cnt)} bounces`,28,726)}
+walk(false);$('walk').onclick=e=>{const k=e.target.dataset.k;if(k){press($('walk'),k);walk(k==='1')}};
+
+/* Network diagram */
+{const g=[],c=[170,190];[[170,190,120],[80,220,75],[265,225,80],[125,125,75],[215,120,70]].forEach(b=>g.push(`<circle cx="${b[0]}" cy="${b[1]}" r="${b[2]}" fill="var(--tint)"/>`));
+ const A=-.65;[24,50,88,140].forEach((r,i)=>{for(let k=0;k<4;k++){const t=A+k*Math.PI/2;g.push(`<circle cx="${c[0]+r*Math.cos(t)}" cy="${c[1]+r*Math.sin(t)}" r="${4+i*2.4}" fill="${k===0?'#ffd23f':'none'}" stroke="var(--ink)" stroke-width="1.5"/>`)}});
+ g.push(`<circle cx="170" cy="190" r="6" fill="var(--ink)"/><text x="292" y="62" font-size="15" fill="var(--ink)">toward sun</text><text x="170" y="368" text-anchor="middle" font-size="15" fill="var(--ink)">60 readings</text>`);
+ const col=(X,n,h)=>Array.from({length:n},(_,i)=>[X,190+(i-(n-1)/2)*h]),L=[col(440,16,18),col(570,16,18),col(690,7,38)];
+ g.push(`<path d="M318 190H418" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" color="var(--ink)"/>`);
+ [[L[0],L[1]],[L[1],L[2]]].forEach(([p,q])=>p.forEach(a=>q.forEach(b=>g.push(`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="var(--line)" stroke-width=".7"/>`))));
+ L.forEach((l,i)=>l.forEach(p=>g.push(`<circle cx="${p[0]}" cy="${p[1]}" r="${i<2?6:8}" fill="${i<2?'var(--mark)':'#ffd23f'}"/>`)));
+ g.push(`<text x="440" y="368" text-anchor="middle" font-size="15" fill="var(--ink)">32</text><text x="570" y="368" text-anchor="middle" font-size="15" fill="var(--ink)">32</text><text x="690" y="368" text-anchor="middle" font-size="15" fill="var(--ink)">7</text>`);
+ [[76,'How bright the bounced light is'],[152,'Which way it leans (3 numbers)'],[228,'Extra glow in line with the sun'],[285,'How much sky and ground show']].forEach(([y,t])=>g.push(`<text x="714" y="${y+5}" font-size="16" fill="var(--ink)">${t}</text>`));
+ $('net').innerHTML=g.join('')}
+
+/* Results */
+const N=CLOUD_NET,fmt=n=>n.toLocaleString('en-US');
+$('steps').innerHTML=[0,2,3,4,6,8].map(i=>{const q=N.snaps[i];return`<div><img src="img/step-${i}.jpg" alt="Cloud after ${q.step} training steps" loading="lazy"><b>${q.step?fmt(q.step)+' steps':'Untrained'}</b><span>${Math.round(q.err*100)}% off</span></div>`}).join('');
+show(window.RESULTS);
+function show(R){
+ const pic=k=>{press($('shots'),k);$('tri').innerHTML=[['hand','By hand'],['net','Network'],['trace','Path traced']].map(([m,t])=>`<figure><img src="img/${k}-${m}.jpg" alt="${t}, ${k}"><figcaption><b>${t}</b></figcaption></figure>`).join('');
+  const v=R[k],mx=18;$('bars').innerHTML='<h3>Average difference from the path-traced picture (sunlight only, cloud pixels)</h3>'+[['By hand',v.hand.err,''],['Network',v.net.err,'s']].map(([t,e,c])=>`<div class="bar"><div>${t}</div><span><i class="${c}" style="width:${e/mx*80}%"></i>${e}%</span></div>`).join('')};
+ pic('side');$('shots').onclick=e=>e.target.dataset.k&&pic(e.target.dataset.k)}
+}
+</script>
+</body>
+</html>

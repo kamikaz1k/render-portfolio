@@ -1,0 +1,2 @@
+/* Written by lab/capture.js */
+window.RESULTS = {"side": {"hand": {"err": 16.1, "errMatched": 17.1, "gain": 0.905}, "net": {"err": 6.7, "errMatched": 6.2, "gain": 0.951}}, "back": {"hand": {"err": 10.2, "errMatched": 11.2, "gain": 0.959}, "net": {"err": 3.8, "errMatched": 4, "gain": 0.989}}, "tower": {"hand": {"err": 15.3, "errMatched": 17.1, "gain": 0.908}, "net": {"err": 7.3, "errMatched": 6.7, "gain": 0.943}}, "ms": {"net": 2.96, "trace8": 1209.72}};
