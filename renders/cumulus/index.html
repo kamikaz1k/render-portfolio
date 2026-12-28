@@ -42,6 +42,14 @@
 .cl-pick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .rp-panel .cl-pick button { padding-left: 2px; padding-right: 2px; font-size: 13px; }
 .cl-label { font-size: 12px; color: var(--rp-muted); letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: -6px; }
+/* The sheet never fills the screen: its settings scroll inside it. On a phone it keeps to the lower half, and the cloud moves up into the rest. */
+.rp-panel { max-height: calc(100% - 32px); }
+.rp-advanced { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.rp-advanced > * { flex: none; }
+@media (max-width: 640px) {
+  .rp-panel { max-height: 50%; }
+  .rp-advanced { padding-bottom: 14px; -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent); mask-image: linear-gradient(#000 calc(100% - 22px), transparent); }
+}
 </style>
 </head>
 <body>
@@ -111,10 +119,13 @@ const HAS_NET = !!(window.CLOUD_NET && gl.getExtension('EXT_color_buffer_float')
 const SPAN = [10, 6.4, 10], ORIGIN = [0, 3.2, 0], LOW_BASE = 0.55;
 const NARROW = Math.min(window.innerWidth, window.innerHeight) < 600;
 const DIM_FORM = [96, 62, 96];                      // scaffold distance field
-const DIM_FIELD = NARROW ? [112, 72, 112] : [144, 92, 144];   // eroded distance + density
-const DIM_LIGHT = NARROW ? [56, 36, 56] : [72, 46, 72];       // sun depth, sky openness, lit mass
+// The grids are only rebuilt when the cloud or the light changes, so fine ones cost memory, not frame rate.
+const DIM_FIELD = [192, 124, 192];                  // eroded distance + density, two bytes a cell: this is what keeps edges crisp
+const DIM_AUX = [144, 92, 144];                     // sun depth and lit cloud, for the network
+const DIM_LIGHT = [72, 46, 72];                     // sun depth, sky openness, lit mass
 const NOISE = 64, MAX_LOBES = 640;
 const PIXELS = NARROW ? 190e3 : 440e3;              // ray-march budget per frame
+const SHARP = 0.5;                                  // contrast returned to edges after the upscale
 
 const LIGHTS = {
   day:  { bearing: 78, elev: 40, sun: [1.42, 1.33, 1.2], zenith: [0.045, 0.17, 0.56], horizon: [0.50, 0.68, 0.90], ground: [0.20, 0.29, 0.40], amb: [0.30, 0.42, 0.66], bounce: [0.15, 0.16, 0.17], exposure: 0.9, haze: 1.0, halo: 1.0 },
@@ -155,6 +166,8 @@ void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); gl_Pos
 const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler3D; precision highp sampler2D;
 `;
+// Blurred lookups were tuned on a field 144 cells wide. This keeps their size in the world on a finer one.
+const FINER = Math.log2(DIM_FIELD[0] / 144).toFixed(4);
 
 // One tileable tile. R: smooth value noise, four octaves. GBA: inverted Worley at three scales.
 const FS_NOISE = HEAD + `
@@ -212,6 +225,8 @@ uniform sampler3D uNoise,uForm,uField,uLight;
 uniform vec3 uSpan,uOrigin,uSeedOff;
 uniform float uSigma,uErosion,uBase,uTile,uRough,uTear; uniform vec4 uCalm; uniform vec3 uIce;
 vec4 N(vec3 p){return textureLod(uNoise,p,0.);}
+// The field, blurred: level 0 is one cell of a grid 144 wide.
+vec4 F(vec3 uv,float lod){return textureLod(uField,uv,lod+${FINER});}
 vec3 toUV(vec3 p){return (p-uOrigin)/uSpan+.5;}
 // Rounded billows with sharp creases between them, the cauliflower look of a growing cloud.
 float cell(vec4 n){vec3 w=1.-n.gba;return .78-dot(w*w,vec3(.6,.28,.12))-.56;}
@@ -260,7 +275,7 @@ void main(){
 // Stage 3. What the sun and sky can reach, stored once per lighting change.
 const FS_LIGHT = HEAD + COMMON + `
 uniform vec3 uDim,uSunDir; uniform float uZ; out vec4 o;
-float dens(vec3 uv,float lod){return textureLod(uField,uv,lod).g;}
+float dens(vec3 uv,float lod){return F(uv,lod).g;}
 void main(){
   vec3 uv=vec3(gl_FragCoord.xy,uZ+.5)/uDim, dir=uSunDir/uSpan, u=uv;
   float tau=0., s=.07;
@@ -279,12 +294,13 @@ void main(){
 
 // Stage 4. The camera ray: jittered steps, Beer-Lambert, light from the cache.
 const FS_MARCH = HEAD + COMMON + `
-uniform vec2 uRes,uSub; uniform vec3 uEye; uniform mat3 uCam; uniform float uTan;
+uniform vec2 uRes,uSub,uSlab,uShift; uniform vec3 uEye; uniform mat3 uCam; uniform float uTan;
 uniform vec3 uSunDir,uSunCol,uZenith,uHorizon,uGround,uAmb,uBounce,uFocus;
 uniform float uTime,uWind,uHaze,uHalo,uExposure,uSeq,uBlend;
 uniform int uView,uMode; uniform sampler2D uHistory;
 uniform float uRain,uFlashI,uBoltI; uniform vec3 uFlash; uniform vec4 uBolt[44];
 uniform sampler3D uMsA,uMsB,uAux; uniform float uGain,uFill,uFine;
+uniform vec3 uEye0; uniform mat3 uCam0; uniform vec2 uShift0; uniform float uTurn;   // where the camera was last frame, and whether it moved
 out vec4 o;
 
 vec3 skyColor(vec3 rd,float mu,out vec3 air){
@@ -318,14 +334,19 @@ float detail(vec3 q,float d){
   if(ice>0.)d+=ice*.30*comb(q,15.);
   return d+uErosion*r*(.2*cell(a)+.06*(a.r-.5)+.085*cell(b));
 }
+// The most that detail() can add to or take from the distance at this height. Outside that reach, skip it.
+vec2 reach(float y){
+  float r=uErosion*(.4+.6*uRough)*lumps(y), ice=uIce.z*step(3.55,y)*.16;
+  return vec2(.10,.26)*r+ice+.005;
+}
 float hg(float mu,float g){float d=1.+g*g-2.*g*mu;return (1.-g*g)/(d*sqrt(d));}
 vec3 gRay;
 float sunDepth(vec3 q,float k){
   vec3 uv=toUV(q), dir=uSunDir/uSpan;
   vec3 n=q+.04*uSunDir;
   float d1=(textureLod(uField,toUV(n),0.).r-.5)*1.2;
-  if(abs(d1)<.3)d1=detail(n,d1);
-  float k2=textureLod(uField,uv+.14*dir,0.).g;
+  vec2 e=reach(n.y); if(d1>-.01-e.x&&d1<.13+e.y)d1=detail(n,d1);
+  float k2=F(uv+.14*dir,0.).g;
   float c=textureLod(uLight,uv+.22*dir,0.).r;
   return (.02*k+.07*mask(d1)+.13*k2)*uSigma+(1./max(.02,c)-1.)/.25;
 }
@@ -360,19 +381,21 @@ const vec3 SPARK=vec3(.66,.78,1.25);
 // Lightning inside the cloud: a point of light that the cloud itself blurs and swallows.
 vec3 flashIn(vec3 q){
   vec3 d=uFlash-q; float r=length(d);
-  float block=textureLod(uField,toUV(q+d/max(r,.01)*.28),1.).g+textureLod(uField,toUV(q+d*.4),2.5).g;
+  float block=F(toUV(q+d/max(r,.01)*.28),1.).g+F(toUV(q+d*.4),2.5).g;
   return SPARK*uFlashI*exp(-.6*r-.8*block)/(r*r+.6);
 }
-// Rain hangs from the base in curtains: whatever cloud is overhead, drawn out into slanting streaks.
+// Rain falls from the deepest part of the storm as one soft veil. It slants, thins as it dries out, and fades before the ground.
 float rainAt(vec3 p){
   float drop=uBase-p.y; if(drop<-.12||p.y<0.)return 0.;
-  vec3 q=p; q.x+=.16*drop;
-  float over=textureLod(uField,toUV(vec3(q.x,uBase+.3,q.z)),2.).g;
-  if(over<.02)return 0.;
-  float t=uTime*(.2+.8*min(uWind,1.));
-  float curtain=N(vec3(q.x*.21,.3,q.z*.21)+uSeedOff*.1).r;
-  float streak=N(vec3(q.x*1.5,q.y*.07+t*.16,q.z*1.5)).r;
-  return over*over*smoothstep(.40,.66,curtain)*(.35+1.3*smoothstep(.35,.7,streak))*smoothstep(-.12,.1,drop)*smoothstep(0.,.5,p.y+.15);
+  vec3 q=p; q.x+=.28*drop;
+  float deep=F(toUV(vec3(q.x,uBase+1.5,q.z)),3.5).g;
+  float veil=smoothstep(.04,.7,deep); if(veil<.01)return 0.;
+  float t=uTime*(.2+.8*min(uWind,1.)), fall=clamp(drop/uBase,0.,1.);
+  float broad=N(vec3(q.x*.3,.3+t*.01,q.z*.3)+uSeedOff*.1).r;
+  // Streaks run across the view, so they stay fine lines instead of averaging out through the depth of the rain.
+  float x=dot(q.xz,uCam[0].xz), z=dot(q.xz,uCam[2].xz)*.05;
+  float streak=.6*N(vec3(x*.55,p.y*.05+t*.12,z)).r+.4*N(vec3(x*1.7,p.y*.09+t*.2,z+.4)).r;
+  return .8*veil*(.5+.9*smoothstep(.3,.75,broad))*(.12+1.7*smoothstep(.36,.64,streak))*smoothstep(-.12,.2,drop)*pow(1.-fall,.9);
 }
 // The bolt, already projected to the screen: distance to each segment.
 float bolt(vec2 uv){
@@ -398,7 +421,7 @@ vec3 film(vec3 x){
   return pow(clamp(x,0.,1.),vec3(.4545));
 }
 void main(){
-  vec2 uv=(2.*(gl_FragCoord.xy+uSub)-uRes)/uRes.y;
+  vec2 uv=(2.*(gl_FragCoord.xy+uSub)-uRes)/uRes.y; uv-=uShift;
   vec3 rd=normalize(uCam*vec3(uv*uTan,1.));
   gRay=rd;
   float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uSeq);
@@ -406,7 +429,9 @@ void main(){
   vec3 air; vec3 bg=skyColor(rd,mu,air);
   vec2 b=hitBox(uEye,rd);
   float phase=.20+.34*hg(mu,.6)+.045*hg(mu,.88)+.12*hg(mu,-.3);
-  float T=1., first=0., t=b.x; vec3 sum=vec3(0.);
+  // March only the heights this cloud can reach. Wide skies are mostly empty air above it.
+  vec2 s=(uSlab-uEye.y)/(abs(rd.y)<1e-5?1e-5:rd.y); float end=min(uTile>.5?26.:b.y,min(b.y,max(s.x,s.y)));   // past 26 km haze hides everything
+  float T=1., first=0., t=max(b.x,min(s.x,s.y)); vec3 sum=vec3(0.);
   bool cut=false;
   if(uView==2){
     vec3 f=uCam[2]; float den=dot(rd,f);
@@ -428,7 +453,7 @@ void main(){
     }
   }
   for(int i=0;i<220;i++){
-    if(t>=b.y||T<.01)break;
+    if(t>=end||T<.01)break;
     float ds=.045*(1.+.05*t);
     vec3 q=warp(uEye+rd*(t+jit*ds));
     vec3 u=toUV(q);
@@ -436,13 +461,15 @@ void main(){
       float rn=rainAt(uEye+rd*(t+jit*ds*2.))*uRain;
       if(rn>.002){
         vec3 fl=uFlash-q; float w=T*(1.-exp(-rn*1.5*ds*2.));
-        sum+=w*(uAmb*.42+uSunCol*.03*phase+SPARK*uFlashI*.35/(dot(fl,fl)+.8)); first+=w*t; T-=w;
+        sum+=w*(uHorizon*.72+uAmb*.12+uSunCol*.03*phase+SPARK*uFlashI*.35/(dot(fl,fl)+.8)); first+=w*t; T-=w;
       }
       if(q.y<uBase-.12){ t+=ds*2.; continue; }
     }
-    if(textureLod(uField,u,3.).g<.004){ t+=ds*4.; continue; }
+    if(F(u,3.).g<.004){ t+=ds*4.; continue; }
     float d=(textureLod(uField,u,0.).r-.5)*1.2;
-    if(d<-.3){ t+=ds; continue; }
+    float gap=-d-.01-reach(q.y).x;
+    // Clear air: stride by the distance left, in whole steps. Uneven strides would comb the edges into lines.
+    if(gap>0.){ for(float m=min(4.,floor(.6*gap/ds));m>1.;m--)t+=.045*(1.+.05*t); t+=.045*(1.+.05*t); continue; }
     d=detail(q,d);
     float k=mask(d);
     if(k>.001){
@@ -453,6 +480,7 @@ void main(){
     }
     t+=ds;
   }
+  float seen=1.-T, depth=seen>.04?first/seen:-1.;
   T*=smoothstep(.01,.02,T);
   float farT=uTile>.5?30.:max(b.y,b.x);
   float travel=first+T*farT;
@@ -463,17 +491,39 @@ void main(){
   vec2 e=gl_FragCoord.xy/uRes-.5;
   if(uBoltI>.001)rad+=SPARK*uBoltI*bolt(uv)*sqrt(max(T,0.));
   vec3 col=film(rad*(1.-.42*dot(e,e)));
-  vec4 old=textureLod(uHistory,gl_FragCoord.xy/uRes,0.);
-  o=mix(vec4(col,T),old,uBlend)+vec4(vec3((jit-.5)/255.),0.);
+  // Earlier frames smooth this one. If the view turned, first find where this bit of cloud was on screen then,
+  // or turning would leave ghosts. What was hidden then, or off screen, has no past to use, and clear sky needs none.
+  vec2 was=gl_FragCoord.xy/uRes; float keep=uBlend;
+  if(uTurn>.5){
+    vec3 v=(uEye+rd*depth-uEye0)*uCam0;
+    was=.5+.5*(v.xy/(max(v.z,1e-3)*uTan)+uShift0)*vec2(uRes.y/uRes.x,1.)-uSub/uRes;
+    if(depth<0.||v.z<=0.||any(lessThan(was,vec2(0.)))||any(greaterThan(was,vec2(1.))))keep=0.;
+  }
+  vec4 old=textureLod(uHistory,was,0.);
+  if(uTurn>.5)keep*=1.-smoothstep(.12,.45,abs(old.a-T));
+  o=mix(vec4(col,T),old,keep)+vec4(vec3((jit-.5)/255.),0.);
 }`;
 
-// Stage 5. Upscale, bloom from mips, rays cast from the sun through the saved transmittance, grain.
+// Stage 5. Upscale without softening the edges, bloom from mips, rays cast from the sun through the saved transmittance, grain.
 const FS_LENS = HEAD + `
-uniform sampler2D uImg; uniform vec2 uOut,uSunUV; uniform float uShaft,uAspect,uSeq; uniform vec3 uSunCol;
+uniform sampler2D uImg; uniform vec2 uOut,uSunUV; uniform float uShaft,uAspect,uSeq,uSharp; uniform vec3 uSunCol;
 out vec4 o;
+// Fewer pixels are traced than shown. A bicubic (Catmull-Rom) stretch keeps edges tighter than a plain one, then
+// a little of the local contrast that averaging removed goes back in. Clamped to its surroundings, so no halos.
+vec3 crisp(vec2 uv){
+  vec2 n=vec2(textureSize(uImg,0)), p=uv*n, c=floor(p-.5)+.5, f=p-c;
+  vec2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), m=w1+w2;
+  vec2 a=(c-1.)/n, b=(c+w2/m)/n, d=(c+2.)/n;
+  vec3 t=textureLod(uImg,vec2(b.x,a.y),0.).rgb, l=textureLod(uImg,vec2(a.x,b.y),0.).rgb, x=textureLod(uImg,b,0.).rgb,
+       r=textureLod(uImg,vec2(d.x,b.y),0.).rgb, u=textureLod(uImg,vec2(b.x,d.y),0.).rgb;
+  float kt=m.x*w0.y, kl=w0.x*m.y, kx=m.x*m.y, kr=w3.x*m.y, ku=m.x*w3.y;
+  vec3 v=(t*kt+l*kl+x*kx+r*kr+u*ku)/(kt+kl+kx+kr+ku);
+  vec3 lo=min(x,min(min(t,u),min(l,r))), hi=max(x,max(max(t,u),max(l,r)));
+  return clamp(v+uSharp*(v-.25*(t+l+r+u)),lo,hi);
+}
 void main(){
   vec2 uv=gl_FragCoord.xy/uOut;
-  vec4 c=textureLod(uImg,uv,0.);
+  vec4 c=vec4(crisp(uv),1.);
   vec3 bloom=textureLod(uImg,uv,3.).rgb*.6+textureLod(uImg,uv,5.).rgb*.4;
   vec3 col=c.rgb+max(bloom-.62,0.)*.3*(1.-c.rgb);
   float n=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+uSeq);
@@ -500,10 +550,10 @@ void main(){
     vec3 q=uv+dir*(t+.5*s);
     if(q.y>1.||q.y<0.||tau*uSigma>90.)break;
     if(uTile<.5&&(q.x<0.||q.x>1.||q.z<0.||q.z>1.))break;
-    tau+=s*textureLod(uField,q,0.).g; t+=s; s*=1.025;
+    tau+=s*F(q,0.).g; t+=s; s*=1.025;
   }
   tau*=uSigma;
-  float k=textureLod(uField,uv,0.).g;
+  float k=F(uv,0.).g;
   o=vec4(tau,k*exp(-.15*tau),k*exp(-tau),k);
 }`;
 
@@ -538,7 +588,7 @@ vec4 W(int i){return texelFetch(uW,ivec2(i,0),0);}
 vec4 act(vec4 x){return x/(1.+exp(-clamp(x,-30.,30.)));}
 void main(){
   vec3 uv=vec3(gl_FragCoord.xy,uZ+.5)/uDim; oA=vec4(0.);oB=vec4(0.);
-  if(textureLod(uField,uv,1.5).g<.002)return;
+  if(F(uv,1.5).g<.002)return;
   vec4 f[15],h[8],g[8]; features(uv,f); int k=0;
   for(int j=0;j<8;j++){vec4 v=W(k++);for(int i=0;i<15;i++){v+=mat4(W(k),W(k+1),W(k+2),W(k+3))*f[i];k+=4;}h[j]=act(v);}
   for(int j=0;j<8;j++){vec4 v=W(k++);for(int i=0;i<8;i++){v+=mat4(W(k),W(k+1),W(k+2),W(k+3))*h[i];k+=4;}g[j]=act(v);}
@@ -642,7 +692,7 @@ tField = tex3(2, gl.RG8, gl.RG, DIM_FIELD, true, false);
 tLight = tex3(3, gl.RGBA8, gl.RGBA, DIM_LIGHT, true, false);
 let tAux, tNet = [];
 if (HAS_NET) {
-  tAux = tex3(6, gl.RGBA16F, gl.RGBA, DIM_FIELD, true, false);
+  tAux = tex3(6, gl.RGBA16F, gl.RGBA, DIM_AUX, true, false);
   tNet = [7, 8].map(u => tex3(u, gl.RGBA16F, gl.RGBA, DIM_LIGHT, false, false));
   const w = new Float32Array(Uint8Array.from(atob(window.CLOUD_NET.snaps[0].w), c => c.charCodeAt(0)).buffer);
   gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
@@ -665,15 +715,16 @@ function rng(seed) {
   let n = seed >>> 0;
   return () => { n = (n + 0x6D2B79F5) >>> 0; let v = Math.imul(n ^ (n >>> 15), 1 | n); v ^= v + Math.imul(v ^ (v >>> 7), 61 | v); return ((v ^ (v >>> 14)) >>> 0) / 4294967296; };
 }
+let slab = [0, 6.4]; // lowest and highest the cloud can be, with room for tearing, fine detail and drift
 let ice = [0, 1, 0]; // where an anvil streams from, which way, how strongly combed
 function buildLobes(form, seed) {
   ice = [0, 1, 0];
   const BASE = FORMS[form].base || LOW_BASE;
   const R = rng(seed * 7919 + 13), J = a => (R() * 2 - 1) * a;
-  const data = new Float32Array(MAX_LOBES * 8); let n = 0;
+  const data = new Float32Array(MAX_LOBES * 8); let n = 0, top = 0, low = 9;
   const puff = (x, y, z, rx, ry, rz, k = 0.1) => {
     if (n >= MAX_LOBES) return;
-    data.set([x, y, z, k], n * 4); data.set([rx, ry, rz, 0], (MAX_LOBES + n) * 4); n++;
+    top = Math.max(top, y + ry); low = Math.min(low, y - ry); data.set([x, y, z, k], n * 4); data.set([rx, ry, rz, 0], (MAX_LOBES + n) * 4); n++;
   };
   // A dome covered in smaller domes, which carry smaller ones again. Every level bulges outward and the
   // creases between stay sharp. `squash` flattens it; nothing buds from underneath.
@@ -827,6 +878,8 @@ function buildLobes(form, seed) {
     }
     for (const [x, z, w] of spots) heap(x, z, w, w * 0.75, 0.34 + w * 0.3, 4, 7, 0, J(0.25));
   }
+  const F = FORMS[form], room = 0.35 + 0.35 * F.rough + 0.7 * (F.tear || 0);
+  slab = [F.rain ? 0 : Math.max(0, BASE - 0.8, low - room), Math.min(6.4, top + room)];
   gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, tLobes);
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAX_LOBES, 2, gl.RGBA, gl.FLOAT, data);
   return n;
@@ -926,13 +979,13 @@ function strike() {
 }
 const pulse = (t, at, fall) => t < at ? 0 : Math.min(1, (t - at) / 0.03) * Math.exp(-(t - at) / fall);
 const flashNow = () => FORMS[S.form].rain ? pulse(storm.t, 0, 0.13) + 0.55 * pulse(storm.t, 0.42, 0.22) : 0;
-let frameNo = 0;
+let frameNo = 0, past = null;
 function draw(maxHistory) {
   rebake();
   const L = sky(), sd = sunDir();
   const cp = Math.cos(S.pitch), front = [Math.sin(S.yaw) * cp, -Math.sin(S.pitch), Math.cos(S.yaw) * cp];
-  // On a tall screen the camera backs away so the cloud still fits across.
-  const aspect = W / H, back = S.dist * Math.max(1, 1.05 / aspect);
+  // On a tall screen the camera backs away so the cloud still fits across, and in the space above the sheet.
+  const [side, rise] = fixed ? [0, 0] : shift, aspect = W / H, back = S.dist * Math.max(1, 1.05 / (aspect - side), 0.95 / (1 - rise));
   const eye = [S.focus[0] - front[0] * back, Math.max(0.06, S.focus[1] - front[1] * back), S.focus[2] - front[2] * back];
   const right = norm(cross([0, 1, 0], front)), up = cross(front, right);
   const tan = Math.tan(20 * Math.PI / 180);
@@ -942,6 +995,8 @@ function draw(maxHistory) {
     if (q[0] && q[1]) bolts.set([...q[0], ...q[1]], i * 4);
   });
   const src = targets[cur], dst = targets[1 - cur];
+  const now = { eye, cam: [...right, ...up, ...front], shift: [side, rise] }, then = past || now; past = now;
+  const turned = [now.eye, now.cam, now.shift].flat().some((v, i) => Math.abs(v - [then.eye, then.cam, then.shift].flat()[i]) > 1e-6);
   frameNo++;
   const sunCol = L.sun;
   gl.bindFramebuffer(gl.FRAMEBUFFER, dst.f); gl.viewport(0, 0, W, H);
@@ -949,7 +1004,8 @@ function draw(maxHistory) {
   use(P.march, Object.assign(shared(), {
     uHistory: 4, uRes: [W, H], uSub: [halton(acc % 64 + 1, 2) - 0.5, halton(acc % 64 + 1, 3) - 0.5],
     uEye: eye, uCam: [...right, ...up, ...front],
-    uTan: tan, uSunDir: sd, uSunCol: sunCol, uZenith: L.zenith, uHorizon: L.horizon, uGround: L.ground, uAmb: L.amb, uBounce: L.bounce,
+    uEye0: then.eye, uCam0: then.cam, uShift0: then.shift, uTurn: turned ? 1 : 0,
+    uTan: tan, uShift: [side, rise], uSlab: slab, uSunDir: sd, uSunCol: sunCol, uZenith: L.zenith, uHorizon: L.horizon, uGround: L.ground, uAmb: L.amb, uBounce: L.bounce,
     uFocus: S.focus, uTime: S.time, uWind: S.wind, uHaze: L.haze, uHalo: L.halo, uExposure: L.exposure,
     uSeq: (frameNo * 0.61803398875) % 1, uBlend: Math.min(maxHistory, acc / (acc + 1)), uView: S.view,
     uMode: S.mode, uMsA: 7, uMsB: 8, uAux: 6, uGain: S.gain, uFill: S.fill, uFine: S.fine,
@@ -960,8 +1016,8 @@ function draw(maxHistory) {
   const z = dot(sd, front);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
   use(P.lens, {
-    uImg: 4, uOut: [canvas.width, canvas.height], uAspect: aspect, uSeq: (frameNo * 0.754877666) % 1, uSunCol: sunCol,
-    uSunUV: z > 0.05 ? [dot(sd, right) / z / tan / aspect * 0.5 + 0.5, dot(sd, up) / z / tan * 0.5 + 0.5] : [0.5, 0.5],
+    uImg: 4, uSharp: SHARP, uOut: [canvas.width, canvas.height], uAspect: aspect, uSeq: (frameNo * 0.754877666) % 1, uSunCol: sunCol,
+    uSunUV: z > 0.05 ? [dot(sd, right) / z / tan / aspect * 0.5 + 0.5 + side / aspect * 0.5, dot(sd, up) / z / tan * 0.5 + 0.5 + rise * 0.5] : [0.5, 0.5],
     uShaft: z > 0.05 && S.view === 0 ? 0.9 * Math.min(1, (z - 0.05) * 4) * L.halo : 0,
   });
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1021,16 +1077,49 @@ const lift = e => { ptr.delete(e.pointerId); pinch = 0; };
 stage.addEventListener('pointerup', lift); stage.addEventListener('pointercancel', lift);
 stage.addEventListener('wheel', e => { e.preventDefault(); S.dist *= Math.exp(e.deltaY * 0.0012); clampCam(); }, { passive: false });
 
+// On a phone the cloud sits in the middle of the space the control sheet leaves clear: above it, or beside it when turned sideways.
+const sheet = document.querySelector('.rp-panel'); let shift = [0, 0], shiftTo = [0, 0];
+function clearSpace() {
+  const r = sheet.getBoundingClientRect(), w = window.innerWidth, h = window.innerHeight;
+  shiftTo = r.width > w * 0.6 ? [0, Math.max(0, Math.min(0.65, 1 - r.top / h))] : h < 600 && r.height > h * 0.6 ? [Math.min(0.6, r.right / w) * w / h, 0] : [0, 0];
+}
+new ResizeObserver(clearSpace).observe(sheet); window.addEventListener('resize', clearSpace);
+
 /* ------------------------------------------------------------------ */
 /* Loop                                                                */
 /* ------------------------------------------------------------------ */
 const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 let last = 0, ema = 16, slow = 0, statAcc = 1, running = true;
+// Draw fewer pixels while the device cannot keep up, and go back to full sharpness when it can.
+// If three cuts change nothing, the frame rate is capped from outside (a phone saving power), so stay sharp.
+let cuts = 0, before = 0, capped = false, calm = 0, patience = 480;
+function pace() {
+  if (ema > 24) {
+    calm = 0;
+    if (capped || ++slow <= 45) return;
+    if (cuts >= 3 && ema > before * 0.9) { capped = true; cuts = 0; scale = 1; }
+    else if (scale > 0.45) { if (!cuts) before = ema; else patience = Math.min(7200, patience * 1.5); cuts++; scale *= 0.82; ema = 18; }
+    else return;
+    slow = 0; resize(true);
+  } else {
+    slow = 0;
+    if (ema < 20 && ++calm > patience) {
+      calm = 0; capped = false;
+      if (scale < 1) { scale = Math.min(1, scale / 0.82); cuts = Math.max(0, cuts - 1); resize(true); }
+    }
+  }
+}
 function tick(ms) {
   if (!running) return;
   requestAnimationFrame(tick);
   const dt = Math.min(0.1, (ms - last) / 1000 || 0.016); last = ms;
   resize(false);
+  const gap = Math.hypot(shiftTo[0] - shift[0], shiftTo[1] - shift[1]);
+  if (gap > 0) {
+    const k = REDUCED || gap < 0.002 ? 1 : 1 - Math.exp(-dt * 10);
+    shift = shift.map((v, i) => k === 1 ? shiftTo[i] : v + (shiftTo[i] - v) * k);
+    acc = Math.min(acc, 1);
+  }
   const moving = !S.paused && S.wind > 0;
   if (moving) S.time += dt;
   // Strikes come on their own unless paused or the viewer prefers less motion. The button always works.
@@ -1044,9 +1133,7 @@ function tick(ms) {
   draw(flashing ? 0.6 : moving ? 0.86 : 0.97);
   if (!rebuilt) {
     ema += (dt * 1000 - ema) * 0.08;
-    // Shrink the internal resolution once if the device cannot keep up.
-    if (ema > 24 && ++slow > 45 && scale > 0.45) { scale *= 0.82; slow = 0; ema = 18; resize(true); }
-    else if (ema <= 24) slow = 0;
+    pace();
   }
   statAcc += dt;
   if (statAcc > 0.5) { statAcc = 0; $('stat').textContent = `${FORMS[S.form].latin} · ${Math.round(1000 / ema)} fps`; }
@@ -1056,13 +1143,14 @@ pressed($('forms'), S.form); pressed($('lights'), S.light); pressed($('views'), 
 $('bounceBox').hidden = !HAS_NET;
 if (window.innerWidth < 700) setOpen(false);
 if (REDUCED) { S.wind = 0.3; syncSliders(); }
+clearSpace(); shift = shiftTo;
 resize(true);
 requestAnimationFrame(tick);
 
 // Hook for stills and tests: render n accumulated frames at a fixed size and return a JPEG data URL.
 window.__render = {
   state: S, setForm, setLight, setView, setMode, storm, strike, rebake, gl, dirty: k => { dirty[k] = true; },
-  stop() { running = false; },
+  stop() { running = false; }, pace(ms) { ema = ms; pace(); return scale; },
   shot(n, w, h, internal) {
     running = false; fixed = true; canvas.width = w; canvas.height = h;
     for (const t of targets) { gl.deleteTexture(t.t); gl.deleteFramebuffer(t.f); }
