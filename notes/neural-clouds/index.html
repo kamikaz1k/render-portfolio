@@ -37,7 +37,15 @@ input[type=range]{width:220px;max-width:100%;height:44px;accent-color:var(--sun)
 .big{font-size:clamp(34px,5vw,54px);font-weight:800;line-height:1;letter-spacing:-.02em}
 ul{padding-left:20px;margin:0;max-width:70ch}li{margin-bottom:8px}
 .scroll{overflow-x:auto}.scroll svg{min-width:680px}svg text{font-family:inherit}
-@media(max-width:760px){.live{position:sticky;top:0;z-index:2;height:42vh;min-height:240px}.sky .ctl{gap:12px 20px}.two,.said{grid-template-columns:minmax(0,1fr)}.three{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.bar{grid-template-columns:104px minmax(0,1fr)}}
+.walk{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:0 clamp(28px,4vw,60px)}
+.stage{position:sticky;top:max(16px,calc(50svh - 330px));align-self:start}.pic{position:relative;aspect-ratio:1;max-height:calc(100svh - 170px);width:100%;overflow:hidden;background:#6f9fd0}
+.pic>div{position:absolute;inset:0;background-repeat:no-repeat}#wt{clip-path:inset(0 calc(100% - var(--p,0%)) 0 0)}#wi{clip-path:inset(0 100% 0 0);transition:clip-path .55s cubic-bezier(.3,.7,.2,1)}.pic.ideal #wi{clip-path:inset(0)}
+#wl{left:var(--p,0%)!important;right:auto!important;width:3px;margin-left:-1px;background:var(--sun);opacity:var(--lo,0)}.pic.ideal #wl{opacity:0}
+.pic span{position:absolute;left:10px;bottom:10px;background:rgba(6,24,48,.78);color:#fff;border-radius:6px;padding:4px 10px;font-size:15px}
+.pic button{position:absolute;right:10px;bottom:10px;background:rgba(6,24,48,.78);color:#fff;border-color:transparent;padding:0 12px;font-size:15px}.pic button[aria-pressed=true]{background:var(--sun);color:#0c2340}
+.meter{display:grid;grid-template-columns:88px minmax(0,1fr) 64px;gap:5px 12px;align-items:center;margin-top:12px;font-size:15px;font-variant-numeric:tabular-nums}.meter div{height:14px;background:var(--line);border-radius:3px;position:relative}.meter i{position:absolute;inset:0 auto 0 0;background:var(--mark);border-radius:3px;min-width:3px}.meter i.s{background:var(--sun)}.meter u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}.meter b{text-align:right}
+.card{min-height:74svh;display:flex;flex-direction:column;justify-content:center}.card:first-child{min-height:60svh}.card small{font-size:15px;font-weight:700;color:var(--soft)}.card h3{font-size:clamp(24px,2.6vw,32px);line-height:1.12;margin:4px 0 10px;font-weight:800;letter-spacing:-.015em}.card p{max-width:44ch}.card .n{font-weight:700;font-variant-numeric:tabular-nums}
+@media(max-width:760px){.walk{grid-template-columns:minmax(0,1fr)}.stage{top:0;z-index:1;margin-inline:calc(-1*max(5vw,16px));background:var(--tint);padding-bottom:10px;box-shadow:0 10px 10px -10px rgba(6,24,48,.35)}.pic{aspect-ratio:auto;height:44svh;max-height:none}.meter{margin-inline:max(5vw,16px)}.card,.card:first-child{min-height:60svh}.live{position:sticky;top:0;z-index:2;height:42vh;min-height:240px}.sky .ctl{gap:12px 20px}.two,.said{grid-template-columns:minmax(0,1fr)}.three{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.bar{grid-template-columns:104px minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -92,8 +100,21 @@ ul{padding-left:20px;margin:0;max-width:70ch}li{margin-bottom:8px}
 <div class="three" id="tri"></div>
 <div id="bars" style="margin-top:28px"></div></div></section>
 
+<section class="band tint"><div><h2>From ideal to a phone, one step at a time</h2>
+<p>Start with the best picture this renderer can make, then scroll. Each step swipes in over the one before it. The first few make it fast enough for a phone and cost quality. The rest win the quality back.</p>
+<div class="seg" id="pcloud" style="margin-bottom:16px"><button data-k="mackerel">Mackerel</button><button data-k="cumulus">Cumulus</button><button id="pzoom" aria-pressed="true">Zoom 3×</button></div>
+<div class="walk" id="walkthrough">
+<div class="stage" id="stage"><div class="pic" id="pic"><div id="wb"></div><div id="wt"></div><div id="wl"></div><div id="wi"></div><span id="wn"></span><button id="wc" aria-pressed="false">Compare with ideal</button></div>
+<div class="meter"><span>Frame time</span><div><i id="mt"></i><u id="mk"></u></div><b id="mtv"></b><span>Fine detail</span><div><i id="md" class="s"></i></div><b id="mdv"></b></div></div>
+<div id="cards"></div>
+</div>
+<p style="margin-top:20px;color:var(--soft);font-size:15px">Frame time is one frame in Safari on an iPhone 17 Pro; left of the upright mark is a smooth 60 a second. Fine detail is local contrast in edges and folds, compared with ideal. The pictures were made on a Mac at the same settings. Every step uses the network’s bounced light, so this doesn’t measure the gap to path tracing.</p>
+<h3 style="margin-top:30px">And it adapts</h3>
+<p>If frames still run late, on an older or hotter phone, the page traces about a third fewer pixels and checks again. When things stay calm it climbs back up.</p>
+</div></section>
+
 <section class="band sky"><div class="two" style="align-items:start"><div><h2>What it doesn’t fix</h2><ul><li><b>Fine crinkle.</b> The light grid is coarse, about 140 m a cell, so small folds come out softer than in our hand version. The path-traced view shares this limit, because it uses the same grid.</li><li><b>It copies one kind of cloud.</b> It learned from our three shapes and our droplet settings. Something very different, such as thin high cirrus, would need more training.</li><li><b>The sky’s own light is still a taste call.</b> The network says how much sky each point can see. How strong that fill should be, I set by eye.</li></ul></div>
-<div><h2>Where I’d take it next</h2><ul><li><b>Done since:</b> the network now lights the real <a href="../../renders/cumulus/index.html">Cumulus</a>, retrained on eight cloud shapes, with a small shadow term for the fine folds. The <a href="https://github.com/kamikaz1k/render-portfolio/tree/main/tools/neural-clouds">training code</a> is on GitHub.</li><li>Train more on low, backlit sun with haze, the look in the author’s video.</li><li>Test on a phone. The network step is small, but the cloud itself is still the heavy part.</li></ul></div></div></section>
+<div><h2>Where I’d take it next</h2><ul><li><b>Done since:</b> the network now lights the real <a href="../../renders/cumulus/index.html">Cumulus</a>, retrained on eight cloud shapes, with a small shadow term for the fine folds. The <a href="https://github.com/kamikaz1k/render-portfolio/tree/main/tools/neural-clouds">training code</a> is on GitHub.</li><li>Train more on low, backlit sun with haze, the look in the author’s video.</li><li><b>Also done:</b> it holds 60 frames a second on an iPhone 17 Pro. The steps above show how.</li><li>Try an older phone. Only this one has been timed.</li></ul></div></div></section>
 <section class="band"><p>Built on: <a href="https://x.com/darkosupe/status/2136745562925867114">Darko Šupe’s post</a>; <a href="https://arxiv.org/abs/1709.05418">Deep Scattering</a> (Kallweit and others, 2017), which first predicted cloud light from nearby density with a network; and <a href="https://sites.cs.ucsb.edu/~lingqi/publications/paper_mrpnn.pdf">MRPNN</a> (Hu and others, 2023), which shrank the network by also feeding it how much sun gets through. The author hasn’t published their network, so this is our reading of the idea.</p></section>
 
 <script src="clouds.js"></script><script src="weights.js"></script><script src="img/results.js"></script>
@@ -148,6 +169,41 @@ walk(false);$('walk').onclick=e=>{const k=e.target.dataset.k;if(k){press($('walk
  g.push(`<text x="440" y="368" text-anchor="middle" font-size="15" fill="var(--ink)">32</text><text x="570" y="368" text-anchor="middle" font-size="15" fill="var(--ink)">32</text><text x="690" y="368" text-anchor="middle" font-size="15" fill="var(--ink)">7</text>`);
  [[76,'How bright the bounced light is'],[152,'Which way it leans (3 numbers)'],[228,'Extra glow in line with the sun'],[285,'How much sky and ground show']].forEach(([y,t])=>g.push(`<text x="714" y="${y+5}" font-size="16" fill="var(--ink)">${t}</text>`));
  $('net').innerHTML=g.join('')}
+
+/* From ideal to a phone. ms: one frame in Safari on an iPhone 17 Pro. kept: fine detail, as a percentage of ideal. */
+{const MS={"cumulus":{"ideal":23.7,"steps":11.7,"pixels":4.3,"grids":4.3,"skip":3.0,"shape":3.0,"edges":3.3},"mackerel":{"ideal":198.7,"steps":76.3,"pixels":22.7,"grids":22.3,"skip":7.3,"shape":7.7,"edges":7.7}},KEPT={"cumulus":{"ideal":100,"steps":100,"pixels":90,"grids":81,"skip":81,"shape":86,"edges":94,"turn":93,"ghost":87},"mackerel":{"ideal":100,"steps":99,"pixels":93,"grids":82,"skip":82,"shape":88,"edges":93,"turn":90,"ghost":62}};
+ const ST=[['ideal','Ideal','Every pixel is traced, in steps of about 15 m, through grids with 35 m cells. The picture averages 28 frames.'],
+ ['steps','Longer steps','Sample the cloud about every 45 m along each ray. You can barely see it, because a little random offset and blending hide the gaps.'],
+ ['pixels','Fewer pixels','Trace about one pixel in six and stretch the result over the screen. A big saving, but edges go soft.'],
+ ['grids','Coarse grids','Store the cloud’s shape in 90 m cells to save memory. Small wisps vanish. And it hardly saves any time per frame, so this one was a mistake.'],
+ ['skip','Skip empty sky','Exactly the same picture. Rays now stride through clear air, and only march the heights this cloud can reach. Skies full of small clouds gain most.'],
+ ['shape','Finer grids again','Back to 52 m cells for the shape. The grids are only rebuilt when the cloud or the light changes, so frames cost about the same. The wisps return.'],
+ ['edges','Sharper stretch','Same traced pixels, but stretched with a curve that keeps edges tight, plus a touch of sharpening. Standing still, this is what the phone shows now.'],
+ ['ghost','Now turn it','Each frame is blended with the last few to hide noise. Turn the view and those older frames are at the wrong angle, so edges leave ghosts.'],
+ ['turn','Line up the past','Work out where each bit of cloud was on screen a moment ago, and read the old frame there. Clear sky ignores the past. In Safari it still held 60 frames a second while turning.']];
+ const ACT={0:'Make it fit',4:'Win it back',7:'Keep it while moving'},at={cumulus:'42% 36%',mackerel:'60% 40%'},still=matchMedia('(prefers-reduced-motion:reduce)');
+ let c='mackerel',z=3,act='',shown='';const file=n=>`img/phone/${c}-${n==='skip'?'grids':n}.jpg`,ms=n=>MS[c][n]??MS[c].edges,kept=n=>KEPT[c][n],say=m=>(m<100?m.toFixed(1):Math.round(m))+' ms';
+ $('cards').innerHTML=ST.map((q,i)=>{for(const k in ACT)if(+k===i)act=ACT[k];return`<div class="card"><div><small>${act}</small><h3>${i+1}. ${q[1]}</h3><p>${q[2]}</p><p class="n"></p></div></div>`}).join('');
+ const cards=[...$('cards').children].map(e=>e.firstChild);
+ function numbers(){cards.forEach((e,i)=>{const n=ST[i][0];e.querySelector('.n').textContent=(i<7?say(ms(n))+' a frame, ':'')+kept(n)+'% of the fine detail'})}
+ const set=(id,n)=>{const e=$(id).style;e.backgroundImage=`url(${file(n)})`;e.backgroundSize=z>1?z*100+'%':'cover';e.backgroundPosition=z>1?at[c]:'center'};
+ /* How far each card has come up into the space beside or below the picture decides how far its picture has swiped in. */
+ function place(){queued=false;const g=$('stage').getBoundingClientRect(),narrow=innerWidth<=760,top=narrow?Math.max(0,g.bottom):0,room=innerHeight-top;let i=0,p=1;
+  for(let k=cards.length;--k>0;){const v=(top+room*(narrow?.92:.86)-cards[k].getBoundingClientRect().top)/(room*(narrow?.62:.46));if(v>0){i=k;p=Math.min(1,v);break}}
+  if(still.matches)p=p<.5?0:1;
+  const e=p*p*(3-2*p),from=ST[Math.max(0,i-1)][0],to=ST[i][0],key=c+z+i;
+  if(key!==shown){shown=key;set('wb',from);set('wt',to);set('wi','ideal')}
+  const P=$('pic').style;P.setProperty('--p',e*100+'%');P.setProperty('--lo',i?Math.min(1,p*10,(1-p)*10):0);
+  const s=p<.5&&i?i-1:i;$('wn').textContent=$('pic').classList.contains('ideal')?'Ideal':`${s+1}. ${ST[s][1]}`;$('pic').setAttribute('aria-label',ST[s][1]);
+  const m=ms(from)+(ms(to)-ms(from))*e,d=kept(from)+(kept(to)-kept(from))*e,full=MS[c].ideal;
+  $('mt').style.width=m/full*100+'%';$('mk').style.left=16.7/full*100+'%';$('mtv').textContent=say(m);$('md').style.width=d+'%';$('mdv').textContent=Math.round(d)+'%'}
+ let queued=false;const ask=()=>{if(!queued){queued=true;requestAnimationFrame(place)}};
+ const again=()=>{shown='';numbers();for(const b of $('pcloud').querySelectorAll('[data-k]'))b.setAttribute('aria-pressed',b.dataset.k===c);for(const q of ST)new Image().src=file(q[0]);ask()};
+ $('pcloud').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.k)c=b.dataset.k;else{z=z>1?1:3;b.setAttribute('aria-pressed',z>1)}again()};
+ $('wc').onclick=()=>{const on=$('pic').classList.toggle('ideal');$('wc').setAttribute('aria-pressed',on);ask()};
+ numbers();
+ /* The pictures load when the section comes near. */
+ const io=new IntersectionObserver(l=>{if(l.some(x=>x.isIntersecting)){io.disconnect();again();addEventListener('scroll',ask,{passive:true});addEventListener('resize',ask)}},{rootMargin:'900px'});io.observe($('walkthrough'))}
 
 /* Results */
 const N=CLOUD_NET,fmt=n=>n.toLocaleString('en-US');
